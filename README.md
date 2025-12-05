@@ -1,8 +1,20 @@
 # Astro Wall
 
-**La Primera Valla Publicitaria Descentralizada en Stellar/Soroban**
+**El Primer Lienzo Digital 100% Descentralizado y Comunitario en Stellar/Soroban**
 
-> Compra tu pixel por centavos. Cambia tu imagen infinitas veces. Alquílalo y gana ingresos pasivos. Todo en la velocidad de la luz.
+> Sin empresas. Sin intermediarios. Solo la comunidad crypto y los proyectos de Stellar.
+
+---
+
+## Principios
+
+| Principio | Descripción |
+|-----------|-------------|
+| **Sin empresas** | Solo usuarios individuales y proyectos de la comunidad Stellar |
+| **Sin rampa fiat** | Los usuarios deben tener XLM en su wallet |
+| **Sin team tokens** | Todo va a la comunidad o se quema |
+| **DAO desde temprano** | Los holders de pixels votan sobre el futuro |
+| **Código abierto** | Todo verificable en GitHub |
 
 ---
 
@@ -12,14 +24,15 @@ Astro Wall es un lienzo digital descentralizado de 200x200 píxeles (40,000 NFTs
 
 - **Comprar** píxeles a precios accesibles (desde 0.5 XLM)
 - **Personalizar** tu espacio con imágenes y enlaces
-- **Fusionar** píxeles contiguos para crear vallas publicitarias grandes
-- **Alquilar** tus píxeles a terceros y generar ingresos pasivos
-- **Participar** en la gobernanza de la comunidad
+- **Fusionar** píxeles contiguos para crear arte colaborativo
+- **Alquilar** tus píxeles a otros usuarios de la comunidad
+- **Votar** en decisiones del proyecto como holder
 
 Construido en **Stellar/Soroban** para aprovechar:
-- ⚡ Transacciones en 3-5 segundos
-- 💰 Fees de ~$0.003 por operación
-- 🌍 Red global y establecida
+- Transacciones en 3-5 segundos
+- Fees de ~$0.003 por operación
+- Red global y establecida
+- Comunidad activa de desarrolladores
 
 ## Estructura del Proyecto
 
@@ -138,19 +151,20 @@ struct RentalInfo {
 
 Ver [PLAN_COMPLETO.md](./PLAN_COMPLETO.md) para detalles.
 
-## Tokenomics
+## Tokenomics (100% Descentralizado)
 
 | Operación | Costo |
 |-----------|-------|
 | Comprar pixel (zona exterior) | 0.5 XLM |
 | Comprar pixel (centro) | 2-5 XLM |
-| Cambiar imagen | 0.1 XLM |
+| Cambiar imagen | 0.1 XLM (se quema) |
 | Alquilar | Definido por owner |
 
-**Distribución de fees:**
-- 85% → Treasury
-- 10% → Desarrollo
-- 5% → Protocolo
+**Distribución de ingresos:**
+- 95% → DAO Treasury (gobernado por holders)
+- 5% → Burn permanente
+
+> Sin team fees, sin VCs, sin tokens privilegiados. Todo para la comunidad.
 
 ## Contribuir
 

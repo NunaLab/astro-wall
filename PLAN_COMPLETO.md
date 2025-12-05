@@ -1,6 +1,39 @@
 # Astro Wall - Plan Completo de Desarrollo
 
-## La Primera Valla Publicitaria Descentralizada en Stellar/Soroban
+## El Primer Lienzo Digital 100% Descentralizado y Comunitario en Stellar/Soroban
+
+> **Filosofía:** Sin empresas, sin intermediarios. Solo la comunidad crypto y los proyectos de Stellar.
+
+---
+
+## 0. Principios Fundamentales
+
+### Descentralización Total
+
+Astro Wall sigue estos principios desde el día 1:
+
+| Principio | Implementación |
+|-----------|----------------|
+| **Sin empresas** | No hay "clientes corporativos". Solo usuarios individuales y proyectos de la comunidad Stellar |
+| **Sin rampa fiat** | Los usuarios deben tener XLM. No dependemos de Moonpay, Ramp ni otros servicios centralizados |
+| **Sin team tokens** | No hay tokens privilegiados para fundadores. Todo va a la comunidad o se quema |
+| **Sin VCs** | Financiamiento solo via grants (SCF) o ventas de pixels. Sin inversores con poder de veto |
+| **DAO desde temprano** | Los holders de pixels votan sobre el futuro del proyecto |
+| **Código abierto** | Todo el código es público y verificable |
+
+### Target: Comunidad Stellar
+
+Nos enfocamos en:
+- Holders de XLM que quieran un espacio en el lienzo
+- Proyectos de Soroban que quieran visibilidad
+- DAOs y comunidades del ecosistema
+- Artistas de pixel art
+- Cualquier persona de la comunidad crypto
+
+**NO nos enfocamos en:**
+- Empresas tradicionales
+- Usuarios sin wallet de crypto
+- Especuladores que no participan en la comunidad
 
 ---
 
@@ -185,32 +218,35 @@ Canvas 200x200 dividido en chunks 16x16:
 **Objetivo:** < 2 minutos desde landing hasta primer pixel
 
 ```
-FLUJO DE ONBOARDING:
+FLUJO DE ONBOARDING (100% CRYPTO-NATIVE):
 
 1. Landing Page
-   └── [Explorar Canvas] ← Sin wallet
+   └── [Explorar Canvas] ← Sin wallet (cualquiera puede ver)
 
 2. Ver Canvas (solo lectura)
    └── Click en pixel disponible
+   └── Ver quién es el dueño, historial, etc.
 
 3. Modal: "¿Quieres comprar este pixel?"
-   └── [Conectar con Google/Discord/Email] ← Privy/Dynamic
+   └── [Conectar Freighter] o [Conectar Lobstr]
 
-4. Wallet embebida creada automáticamente
-   └── [Comprar XLM con tarjeta] o [Depositar XLM]
+4. Wallet conectada (usuario ya tiene XLM)
+   └── Aprobar transacción en su wallet
 
-5. Confirmar compra (1 click)
+5. Confirmar compra (1 firma)
    └── ¡Pixel tuyo!
 
 6. Subir imagen/cambiar color
-   └── Proceso completado
+   └── Otra firma en wallet → Actualizado on-chain
 ```
 
-**Stack de onboarding:**
-- **Privy** o **Dynamic** para embedded wallets
-- **Social login**: Google, Discord, Twitter, Email
-- **Gas sponsorship** para primeras transacciones (opcional)
-- **Ramp** o **MoonPay** para compra de XLM con fiat
+**Stack de onboarding (wallets nativas de Stellar):**
+- **Freighter** - Wallet oficial de Stellar Development Foundation
+- **Lobstr** - Wallet móvil popular en el ecosistema
+- **Albedo** - Wallet web sin extensión
+- **xBull** - Wallet alternativa
+
+> **Nota:** No implementamos rampa de fiat por ahora. Los usuarios deben tener XLM en su wallet. Esto mantiene el proyecto 100% descentralizado y enfocado en la comunidad crypto existente de Stellar.
 
 ### 4.2 Canvas UI (WebGL)
 
@@ -265,44 +301,46 @@ Inspirado en los mejores proyectos:
 
 ### 5.1 Moneda Base
 
-**XLM (Lumens)** para todas las transacciones:
-- Fees de red ultra-bajos
+**Solo XLM (Lumens)** para todas las transacciones:
+- Fees de red ultra-bajos (~0.00001 XLM por tx)
 - Disponible en todos los exchanges
 - Integración nativa con Soroban
+- 100% descentralizado, sin dependencia de stablecoins centralizados
+- Alineado con la filosofía de Stellar
 
-**USDC (Stellar)** para contratos corporativos:
-- Empresas prefieren pagar en USD estable
-- Menor volatilidad para presupuestos
+> **Decisión:** No usamos USDC ni otras stablecoins por ahora. Mantenemos el proyecto simple y completamente descentralizado. La comunidad opera en XLM.
 
-### 5.2 Distribución de Ingresos
+### 5.2 Distribución de Ingresos (Modelo Descentralizado)
 
 ```
 VENTA INICIAL DE PIXEL:
 ┌─────────────────────────────────────┐
-│  85% → Treasury del proyecto        │
-│  10% → Fondo de desarrollo          │
-│   5% → Early supporters/team        │
+│  95% → DAO Treasury (gobernado      │
+│         por holders de pixels)       │
+│   5% → Burn permanente (deflación)  │
 └─────────────────────────────────────┘
 
 CAMBIO DE IMAGEN / UPDATE:
 ┌─────────────────────────────────────┐
-│  50% → Burn (deflacionario)         │
-│  50% → Treasury de mantenimiento    │
+│  100% → Burn (deflacionario)        │
+│         Mantiene el spam bajo y     │
+│         beneficia a toda la comunidad│
 └─────────────────────────────────────┘
 
-MERCADO SECUNDARIO (reventa):
+MERCADO SECUNDARIO (reventa P2P):
 ┌─────────────────────────────────────┐
-│  95% → Vendedor                     │
-│   5% → Protocolo (royalties)        │
+│  98% → Vendedor                     │
+│   2% → DAO Treasury                 │
 └─────────────────────────────────────┘
 
-ALQUILER:
+ALQUILER (entre usuarios):
 ┌─────────────────────────────────────┐
-│  90% → Owner del pixel              │
-│   5% → Protocolo                    │
-│   5% → Treasury de seguros          │
+│  95% → Owner del pixel              │
+│   5% → DAO Treasury                 │
 └─────────────────────────────────────┘
 ```
+
+> **Filosofía:** Sin team fees, sin venture capital, sin founders tokens. Todo va a la comunidad o se quema. Los holders de pixels SON el proyecto.
 
 ### 5.3 Precios Sugeridos (MVP)
 
@@ -400,16 +438,17 @@ POST-LAUNCH:
 ### Fase 4: Crecimiento (Mes 4-6)
 
 ```
-FEATURES:
-[ ] Marketplace de alquileres completo
-[ ] Integración USDC
-[ ] Eventos "Pixel Wars"
-[ ] Leaderboards y achievements
+FEATURES COMUNITARIAS:
+[ ] Marketplace de alquileres P2P
+[ ] Eventos "Pixel Wars" entre comunidades
+[ ] Leaderboards y achievements on-chain
+[ ] Sistema de reputación
 
-PARTNERSHIPS:
-[ ] DAOs del ecosistema Stellar
-[ ] Proyectos Soroban
-[ ] Influencers crypto
+COMUNIDAD STELLAR:
+[ ] Colaborar con DAOs del ecosistema Stellar
+[ ] Integrar proyectos de Soroban que quieran espacio
+[ ] Comunidades crypto de Twitter/Discord
+[ ] Holders de tokens de Stellar (SDF, Lumen holders)
 ```
 
 ### Fase 5: Madurez (Mes 7-12)
@@ -478,10 +517,13 @@ FRONTEND:
 ### 8.1 Narrativa Principal
 
 ```
-"Astro Wall es el Million Dollar Homepage que vive para siempre.
-Compra tu pixel por centavos. Cambia tu imagen infinitas veces.
-Alquílalo y gana ingresos pasivos. Todo en la velocidad de la luz."
+"Astro Wall es el lienzo de la comunidad Stellar.
+Sin empresas. Sin intermediarios. Solo tú y tu pixel.
+Compra por centavos, pinta lo que quieras, alquila a otros usuarios.
+100% descentralizado. 100% tuyo. Para siempre."
 ```
+
+> **Target:** Comunidad crypto existente de Stellar, holders de XLM, desarrolladores de Soroban, entusiastas de NFTs y pixel art.
 
 ### 8.2 Diferenciadores vs Competencia
 
@@ -522,12 +564,14 @@ Alquílalo y gana ingresos pasivos. Todo en la velocidad de la luz."
 | Marketing inicial | $5,000 - $10,000 |
 | **TOTAL** | **$45,000 - $100,000** |
 
-### 9.2 Fuentes de Financiamiento
+### 9.2 Fuentes de Financiamiento (Sin VCs ni Angels)
 
-1. **Stellar Community Fund** - Hasta $150,000 en XLM
-2. **Soroban Adoption Fund** - Parte de los $100M disponibles
-3. **Venta inicial de pixels** - Reinvertir en desarrollo
-4. **Inversión propia/angels** - Si es necesario
+1. **Stellar Community Fund** - Hasta $150,000 en XLM (grants, no equity)
+2. **Soroban Adoption Fund** - Parte de los $100M disponibles (grants)
+3. **Venta inicial de pixels** - Reinvertir 100% en desarrollo
+4. **Donaciones de la comunidad** - Si el proyecto gana tracción
+
+> **Principio:** No aceptamos inversión que requiera equity, tokens privilegiados o control. El proyecto es de la comunidad desde el día 1.
 
 ---
 
