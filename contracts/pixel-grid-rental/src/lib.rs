@@ -218,7 +218,7 @@ impl PixelGridRental {
 
         // Calcular fees
         let protocol_fee = (total_price * (config.protocol_fee_bps as i128)) / 10000;
-        let owner_payment = total_price - protocol_fee;
+        let _owner_payment = total_price - protocol_fee;
 
         // TODO: Transferir pagos con token contract
         // let token_client = token::Client::new(&env, &payment_token);
@@ -439,7 +439,7 @@ impl PixelGridRental {
 #[cfg(test)]
 mod test {
     use super::*;
-    use soroban_sdk::testutils::Address as _;
+    use soroban_sdk::testutils::{Address as _, Ledger as _};
 
     #[test]
     fn test_initialize() {

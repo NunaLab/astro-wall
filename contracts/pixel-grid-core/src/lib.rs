@@ -554,8 +554,8 @@ impl PixelGridCore {
     }
 
     fn require_pixel_auth(
-        env: &Env,
-        config: &GridConfig,
+        _env: &Env,
+        _config: &GridConfig,
         caller: &Address,
         pixel: &Pixel,
     ) {
