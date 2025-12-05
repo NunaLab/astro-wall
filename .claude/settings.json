@@ -1,0 +1,69 @@
+{
+  "env": {
+    "STELLAR_NETWORK": "testnet",
+    "SOROBAN_RPC_URL": "https://soroban-testnet.stellar.org",
+    "PIXEL_GRID_CORE_CONTRACT_ID": "CAYGGLFB7A2MBGZ7D4OU5SZWWKN6WMR4K2ARQMWLQLPX7Z6OZTOQO2U2",
+    "PIXEL_GRID_RENTAL_CONTRACT_ID": "CDBTB7W4LLLJCBKFQ6BSAKQVG3QOHU6D55TEWQXVGSPEWRLMWF3V4GMG"
+  },
+  "permissions": {
+    "allow": [
+      "Bash",
+      "Read(//**)",
+      "Write(//**)",
+      "Edit(//**)",
+      "Glob(*)",
+      "Grep(*)",
+      "WebSearch",
+      "WebFetch",
+      "Task(*)",
+      "NotebookEdit(*)",
+      "mcp__context7__resolve-library-id",
+      "mcp__context7__get-library-docs"
+    ],
+    "deny": [
+      "Read(**/.env)",
+      "Read(**/.env.local)",
+      "Read(**/secrets/**)"
+    ],
+    "ask": []
+  },
+  "model": "claude-opus-4-5-20251101",
+  "hooks": [
+    {
+      "name": "Format TypeScript on Write",
+      "type": "PostToolUse",
+      "matcher": "Write",
+      "glob": "frontend/**/*.{ts,tsx}",
+      "command": "cd /Users/munay/dev/astro-wall/frontend && npx prettier --write $FILE 2>/dev/null || true",
+      "timeout": 30,
+      "continueOnFail": true
+    },
+    {
+      "name": "Format TypeScript on Edit",
+      "type": "PostToolUse",
+      "matcher": "Edit",
+      "glob": "frontend/**/*.{ts,tsx}",
+      "command": "cd /Users/munay/dev/astro-wall/frontend && npx prettier --write $FILE 2>/dev/null || true",
+      "timeout": 30,
+      "continueOnFail": true
+    },
+    {
+      "name": "ESLint Check",
+      "type": "PostToolUse",
+      "matcher": "Write|Edit",
+      "glob": "frontend/src/**/*.{ts,tsx}",
+      "command": "cd /Users/munay/dev/astro-wall/frontend && npx eslint --fix $FILE 2>/dev/null || true",
+      "timeout": 45,
+      "continueOnFail": true
+    },
+    {
+      "name": "Format Rust on Write",
+      "type": "PostToolUse",
+      "matcher": "Write|Edit",
+      "glob": "contracts/**/*.rs",
+      "command": "cd /Users/munay/dev/astro-wall/contracts && cargo fmt -- $FILE 2>/dev/null || true",
+      "timeout": 30,
+      "continueOnFail": true
+    }
+  ]
+}

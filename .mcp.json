@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "stellar": {
+      "command": "npx",
+      "args": ["-y", "@syronlabs/stellar-mcp"],
+      "env": {
+        "STELLAR_NETWORK": "testnet",
+        "SOROBAN_RPC_URL": "https://soroban-testnet.stellar.org"
+      }
+    }
+  }
+}

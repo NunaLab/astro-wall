@@ -57,3 +57,7 @@ test_snapshots/
 # Misc
 *.log
 *.tmp
+
+# Claude Code
+.claude/settings.local.json
+.claude/*.local.*
