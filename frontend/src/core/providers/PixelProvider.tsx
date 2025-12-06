@@ -34,6 +34,7 @@ import {
   ZONE_STANDARD_MULTIPLIER,
   ZONE_EXTERIOR_MULTIPLIER,
 } from '../config/constants';
+import { xlmToStroops } from '@/shared/utils/format';
 
 // =============================================================================
 // State
@@ -632,7 +633,7 @@ export function PixelProvider({ children }: PixelProviderProps) {
 
       return {
         totalPriceXLM,
-        totalPriceStroops: BigInt(Math.floor(totalPriceXLM * 10_000_000)),
+        totalPriceStroops: xlmToStroops(totalPriceXLM),
         pixelCount: normalized.pixelCount,
         availableCount,
         ownedCount,

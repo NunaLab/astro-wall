@@ -5,13 +5,13 @@
 import { sorobanService, SorobanServiceClass, TransactionResult } from './soroban.service';
 import { env } from '../config/env';
 import {
-  STROOPS_PER_XLM,
   ZONE_PREMIUM_THRESHOLD,
   ZONE_STANDARD_THRESHOLD,
   ZONE_PREMIUM_MULTIPLIER,
   ZONE_STANDARD_MULTIPLIER,
   ZONE_EXTERIOR_MULTIPLIER,
 } from '../config/constants';
+import { stroopsToXLM, xlmToStroops } from '@/shared/utils/format';
 import type {
   Pixel,
   GridConfig,
@@ -29,14 +29,6 @@ const CONTRACT_ID = env.PIXEL_GRID_CORE_CONTRACT_ID;
 // =============================================================================
 // Helpers
 // =============================================================================
-
-const stroopsToXLM = (stroops: bigint): number => {
-  return Number(stroops) / Number(STROOPS_PER_XLM);
-};
-
-const xlmToStroops = (xlm: number): bigint => {
-  return BigInt(Math.floor(xlm * Number(STROOPS_PER_XLM)));
-};
 
 const bytesToHex = (bytes: Uint8Array | null): string | null => {
   if (!bytes || bytes.length === 0) return null;

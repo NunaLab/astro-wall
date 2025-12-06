@@ -4,7 +4,7 @@
 
 import { sorobanService, SorobanServiceClass, TransactionResult } from './soroban.service';
 import { env } from '../config/env';
-import { STROOPS_PER_XLM } from '../config/constants';
+import { stroopsToXLM, xlmToStroops } from '@/shared/utils/format';
 import type {
   RentalListing,
   RentalInfo,
@@ -19,14 +19,6 @@ const SECONDS_PER_DAY = 86400;
 // =============================================================================
 // Helpers
 // =============================================================================
-
-const stroopsToXLM = (stroops: bigint): number => {
-  return Number(stroops) / Number(STROOPS_PER_XLM);
-};
-
-const xlmToStroops = (xlm: number): bigint => {
-  return BigInt(Math.floor(xlm * Number(STROOPS_PER_XLM)));
-};
 
 const mapRentalListing = (raw: SorobanRentalListing | null): RentalListing | null => {
   if (!raw) return null;
