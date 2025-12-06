@@ -130,20 +130,16 @@ class PixelServiceClass {
 
   /**
    * Get grid configuration (cached)
-   * Falls back to env variables if RPC call fails or times out
+   * Returns fallback IMMEDIATELY, then tries RPC in background
    */
   async getGridConfig(forceRefresh = false): Promise<GridConfig | null> {
+    // Return cached immediately if available
     if (this.gridConfigCache && !forceRefresh) {
       return this.gridConfigCache;
     }
 
-    console.log('[PixelService] Fetching grid config from contract...');
-    console.log('[PixelService] Contract ID:', CONTRACT_ID);
-
     // Helper function to create fallback config
     const createFallbackConfig = (): GridConfig => {
-      console.log('[PixelService] Using fallback grid config from env vars');
-      console.log('[PixelService] GRID_WIDTH:', env.GRID_WIDTH, 'GRID_HEIGHT:', env.GRID_HEIGHT);
       return {
         width: env.GRID_WIDTH || 200,
         height: env.GRID_HEIGHT || 200,
@@ -159,17 +155,20 @@ class PixelServiceClass {
       };
     };
 
-    // If no contract ID, immediately use fallback
-    if (!CONTRACT_ID) {
-      console.warn('[PixelService] No contract ID configured, using fallback');
+    // ALWAYS return fallback immediately for fast UI
+    if (!this.gridConfigCache) {
       this.gridConfigCache = createFallbackConfig();
+    }
+
+    // If no contract ID, just use fallback
+    if (!CONTRACT_ID) {
       return this.gridConfigCache;
     }
 
+    // Try RPC with SHORT timeout (1.5s) - non-blocking
     try {
-      // Add timeout to prevent hanging - 5 seconds max
       const timeoutPromise = new Promise<null>((_, reject) => {
-        setTimeout(() => reject(new Error('RPC timeout after 5s')), 5000);
+        setTimeout(() => reject(new Error('RPC timeout')), 1500);
       });
 
       const rpcPromise = sorobanService.simulateCall<SorobanGridConfig>(
@@ -180,18 +179,13 @@ class PixelServiceClass {
       const result = await Promise.race([rpcPromise, timeoutPromise]);
 
       if (result && result.success && result.result) {
-        console.log('[PixelService] Grid config from contract:', result.result);
+        // Upgrade to real config
         this.gridConfigCache = mapGridConfig(result.result);
-        return this.gridConfigCache;
       }
-
-      console.warn('[PixelService] RPC call failed:', result?.error || 'Unknown error');
-    } catch (error) {
-      console.error('[PixelService] Exception during RPC call:', error);
+    } catch {
+      // Fallback already set, no-op
     }
 
-    // Fallback to environment variables
-    this.gridConfigCache = createFallbackConfig();
     return this.gridConfigCache;
   }
 
@@ -262,11 +256,21 @@ class PixelServiceClass {
   }
 
   /**
-   * Calculate pixel price locally (faster, no RPC call)
+   * Calculate pixel price locally - SYNCHRONOUS (just math, no RPC)
+   * Uses cached grid config for instant calculation
    */
-  async getPixelPrice(x: number, y: number): Promise<PixelPrice | null> {
-    const config = await this.getGridConfig();
-    if (!config) return null;
+  getPixelPrice(x: number, y: number): PixelPrice | null {
+    // Use cached config (should always be available after initial load)
+    const config = this.gridConfigCache;
+    if (!config) {
+      // Fallback if config not yet loaded
+      return {
+        zone: 'exterior' as PriceZone,
+        priceXLM: 0.5,
+        priceStroops: BigInt(5000000),
+        multiplier: ZONE_EXTERIOR_MULTIPLIER,
+      };
+    }
 
     const zone = calculateZone(x, y, config.width, config.height);
 

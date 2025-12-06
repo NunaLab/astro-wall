@@ -537,8 +537,12 @@ export function PixelCanvas() {
     return () => window.removeEventListener('resize', resizeCanvas);
   }, [resizeCanvas]);
 
+  // Optimized draw effect - uses requestAnimationFrame to prevent excessive redraws
   useEffect(() => {
-    draw();
+    const animationFrame = requestAnimationFrame(() => {
+      draw();
+    });
+    return () => cancelAnimationFrame(animationFrame);
   }, [draw]);
 
   // =============================================================================

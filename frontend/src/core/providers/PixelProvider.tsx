@@ -378,16 +378,9 @@ export function PixelProvider({ children }: PixelProviderProps) {
     }
   }, [state.allPixelsLoaded, state.pixels.size, state.gridConfig]);
 
-  // Load all pixels when grid config is ready - with delay to show UI first
-  useEffect(() => {
-    if (state.gridConfig && !state.allPixelsLoaded && !state.loadingPixels) {
-      // Delay loading to let UI render first (instant perceived load)
-      const timeout = setTimeout(() => {
-        loadAllPixels();
-      }, 100); // Small delay to show canvas immediately
-      return () => clearTimeout(timeout);
-    }
-  }, [state.gridConfig, state.allPixelsLoaded, state.loadingPixels, loadAllPixels]);
+  // REMOVED: Auto-load is now LAZY - pixels load on-demand when selected or viewed
+  // This prevents blocking the UI with 1M+ pixel loads
+  // Users can trigger manual refresh via Header "Sync" button if needed
 
   // Load pixels in a range (for viewport) - used when Mercury is unavailable
   const loadPixelsInRange = useCallback(
@@ -407,31 +400,35 @@ export function PixelProvider({ children }: PixelProviderProps) {
     []
   );
 
-  // Select a pixel and load its data - ALWAYS verify with blockchain for fresh data
+  // Select a pixel - INSTANT feedback from cache, verify in background
   const selectPixel = useCallback(async (x: number, y: number) => {
     dispatch({ type: 'SELECT_PIXEL', x, y });
 
-    try {
-      // Always fetch fresh from blockchain when selecting
-      // This ensures we see the real owner and color
-      const [pixel, price] = await Promise.all([
-        pixelSyncService.getPixel(x, y, { forceRefresh: true }),
-        pixelService.getPixelPrice(x, y),
-      ]);
+    // Calculate price INSTANTLY (synchronous - just math)
+    const price = pixelService.getPixelPrice(x, y);
 
-      dispatch({ type: 'LOAD_SELECTED_SUCCESS', pixel, price });
+    // Check cache first for INSTANT feedback
+    const cachedPixel = state.pixels.get(`${x},${y}`) || null;
 
-      // Update local cache if pixel exists
-      if (pixel) {
-        dispatch({ type: 'UPDATE_PIXEL', pixel });
-      }
-    } catch (error) {
-      dispatch({
-        type: 'LOAD_SELECTED_ERROR',
-        error: error instanceof Error ? error.message : 'Failed to load pixel data',
+    // Show cached data IMMEDIATELY (even if null)
+    dispatch({ type: 'LOAD_SELECTED_SUCCESS', pixel: cachedPixel, price });
+
+    // Verify with blockchain in background (non-blocking)
+    pixelSyncService.getPixel(x, y, { forceRefresh: true })
+      .then((freshPixel) => {
+        // Only update if data changed or if we had no cached data
+        if (freshPixel && (!cachedPixel || JSON.stringify(freshPixel) !== JSON.stringify(cachedPixel))) {
+          dispatch({ type: 'LOAD_SELECTED_SUCCESS', pixel: freshPixel, price });
+          dispatch({ type: 'UPDATE_PIXEL', pixel: freshPixel });
+        }
+      })
+      .catch((error) => {
+        // Don't show error if we already have cached data
+        if (!cachedPixel) {
+          console.warn('[PixelProvider] Background pixel fetch failed:', error);
+        }
       });
-    }
-  }, []);
+  }, [state.pixels]);
 
   // Deselect current pixel
   const deselectPixel = useCallback(() => {
