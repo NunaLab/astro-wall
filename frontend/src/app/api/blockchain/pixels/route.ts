@@ -61,6 +61,37 @@ interface SorobanPixelRaw {
   link_url: string;
 }
 
+// Grid config cache for validation
+let gridConfigCache: { width: number; height: number } | null = null;
+
+// Type guard for Soroban pixel structure
+function isSorobanPixelRaw(value: unknown): value is SorobanPixelRaw {
+  if (!value || typeof value !== 'object') return false;
+  const obj = value as Record<string, unknown>;
+  return (
+    typeof obj.color === 'number' &&
+    (typeof obj.owner === 'string' || obj.owner === null) &&
+    (typeof obj.last_modified === 'bigint' || typeof obj.last_modified === 'number') &&
+    typeof obj.is_merged === 'boolean'
+  );
+}
+
+// Validate coordinates are within grid bounds
+function validateCoordinates(x: number, y: number): { valid: boolean; error?: string } {
+  // Basic validation
+  if (x < 0 || y < 0) {
+    return { valid: false, error: 'Coordinates cannot be negative' };
+  }
+
+  // Max grid size validation (prevents extreme values)
+  const MAX_GRID_SIZE = 1000;
+  if (x >= MAX_GRID_SIZE || y >= MAX_GRID_SIZE) {
+    return { valid: false, error: `Coordinates must be less than ${MAX_GRID_SIZE}` };
+  }
+
+  return { valid: true };
+}
+
 // =============================================================================
 // Soroban RPC Client
 // =============================================================================
@@ -123,9 +154,10 @@ async function getPixelFromBlockchain(x: number, y: number): Promise<PixelData |
       return null;
     }
 
-    // Parse the pixel struct
-    const native = scValToNative(scVal) as SorobanPixelRaw | null;
-    if (!native) {
+    // Parse the pixel struct with type guard
+    const native = scValToNative(scVal);
+    if (!isSorobanPixelRaw(native)) {
+      console.error(`[Blockchain] Invalid pixel structure from contract for (${x},${y}):`, native);
       return null;
     }
 
@@ -247,6 +279,15 @@ export async function GET(request: Request) {
       );
     }
 
+    // Validate coordinates are within bounds
+    const coordValidation = validateCoordinates(x, y);
+    if (!coordValidation.valid) {
+      return NextResponse.json(
+        { success: false, error: coordValidation.error },
+        { status: 400 }
+      );
+    }
+
     console.log(`[Blockchain] Fetching pixel (${x},${y}) from contract ${CONTRACT_ID.slice(0,8)}...`);
 
     const pixel = await getPixelFromBlockchain(x, y);
@@ -304,6 +345,17 @@ export async function POST(request: Request) {
         { success: false, error: 'Maximum 100 coordinates per request' },
         { status: 400 }
       );
+    }
+
+    // Validate all coordinates upfront
+    for (const { x, y } of coordinates) {
+      const validation = validateCoordinates(x, y);
+      if (!validation.valid) {
+        return NextResponse.json(
+          { success: false, error: `Invalid coordinate (${x},${y}): ${validation.error}` },
+          { status: 400 }
+        );
+      }
     }
 
     console.log(`[Blockchain] Syncing ${coordinates.length} pixels from blockchain...`);

@@ -95,19 +95,24 @@ const calculateSellerAmount = (amountStroops: bigint): bigint => {
   return amountStroops - fee;
 };
 
+/**
+ * Calculate zone using Chebyshev distance (max of normalized dx, dy)
+ * This creates rectangular zones matching the visual overlay in PixelCanvas
+ */
 const calculateZone = (x: number, y: number, width: number, height: number): PriceZone => {
   const centerX = width / 2;
   const centerY = height / 2;
-  const maxDistance = Math.sqrt(centerX * centerX + centerY * centerY);
 
-  const dx = Math.abs(x - centerX);
-  const dy = Math.abs(y - centerY);
-  const distance = Math.sqrt(dx * dx + dy * dy);
-  const normalizedDistance = distance / maxDistance;
+  // Normalized distance from center (0 = center, 1 = edge)
+  // Using Chebyshev distance (max) for rectangular zones
+  const dx = Math.abs(x - centerX) / centerX;
+  const dy = Math.abs(y - centerY) / centerY;
+  const normalizedDistance = Math.max(dx, dy);
 
-  if (normalizedDistance < ZONE_PREMIUM_THRESHOLD) {
+  // Use <= for thresholds to match PixelCanvas behavior
+  if (normalizedDistance <= ZONE_PREMIUM_THRESHOLD) {
     return 'premium';
-  } else if (normalizedDistance < ZONE_STANDARD_THRESHOLD) {
+  } else if (normalizedDistance <= ZONE_STANDARD_THRESHOLD) {
     return 'standard';
   }
   return 'exterior';
@@ -117,16 +122,29 @@ const calculateZone = (x: number, y: number, width: number, height: number): Pri
 // Pixel Service Class
 // =============================================================================
 
+// Cache TTL: 5 minutes (grid config rarely changes)
+const GRID_CONFIG_CACHE_TTL_MS = 5 * 60 * 1000;
+
 class PixelServiceClass {
   private gridConfigCache: GridConfig | null = null;
+  private gridConfigCacheTimestamp: number = 0;
 
   /**
-   * Get grid configuration (cached)
+   * Check if the grid config cache is still valid
+   */
+  private isCacheValid(): boolean {
+    if (!this.gridConfigCache) return false;
+    const elapsed = Date.now() - this.gridConfigCacheTimestamp;
+    return elapsed < GRID_CONFIG_CACHE_TTL_MS;
+  }
+
+  /**
+   * Get grid configuration (cached with TTL)
    * Returns fallback IMMEDIATELY, then tries RPC in background
    */
   async getGridConfig(forceRefresh = false): Promise<GridConfig | null> {
-    // Return cached immediately if available
-    if (this.gridConfigCache && !forceRefresh) {
+    // Return cached immediately if valid and not forcing refresh
+    if (this.isCacheValid() && !forceRefresh) {
       return this.gridConfigCache;
     }
 
@@ -171,11 +189,13 @@ class PixelServiceClass {
       const result = await Promise.race([rpcPromise, timeoutPromise]);
 
       if (result && result.success && result.result) {
-        // Upgrade to real config
+        // Upgrade to real config and update timestamp
         this.gridConfigCache = mapGridConfig(result.result);
+        this.gridConfigCacheTimestamp = Date.now();
       }
     } catch {
-      // Fallback already set, no-op
+      // Fallback already set, still update timestamp to avoid hammering RPC
+      this.gridConfigCacheTimestamp = Date.now();
     }
 
     return this.gridConfigCache;

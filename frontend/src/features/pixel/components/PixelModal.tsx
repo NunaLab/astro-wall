@@ -61,9 +61,17 @@ export function PixelModal() {
   // Calculate if user has sufficient balance (with buffer for fees)
   const requiredXLM = selectedPixelPrice?.priceXLM ?? 0;
   const requiredWithBuffer = requiredXLM + 0.5; // Buffer for tx fees
-  const hasEnoughBalance = walletBalance
-    ? parseFloat(walletBalance.xlmFormatted) >= requiredWithBuffer
-    : true; // Assume true if not loaded yet
+  // Only allow transaction if balance is loaded AND sufficient (never assume true)
+  const hasEnoughBalance = loadingBalance
+    ? null // Unknown while loading
+    : walletBalance
+      ? parseFloat(walletBalance.xlmFormatted) >= requiredWithBuffer
+      : false; // No balance loaded = can't proceed
+
+  // Validate color is within valid RGB range
+  const isValidColor = (color: number): boolean => {
+    return Number.isInteger(color) && color >= 0x000000 && color <= 0xFFFFFF;
+  };
 
   // Buy pixel handler
   const handleBuy = useCallback(async () => {
@@ -146,12 +154,21 @@ export function PixelModal() {
   const handleSetColor = useCallback(async () => {
     if (!selectedPixel || !walletState.address || !selectedPixelData) return;
 
+    // Validate color before proceeding
+    if (!isValidColor(selectedColor)) {
+      console.error(`[PixelModal] Invalid color value: ${selectedColor}`);
+      return;
+    }
+
     setIsProcessing(true);
     const txId = startTransaction(
       'set_color',
       `Changing color of (${selectedPixel.x}, ${selectedPixel.y})`,
       { x: selectedPixel.x, y: selectedPixel.y, color: selectedColor }
     );
+
+    // Store original pixel for rollback
+    const originalPixel = { ...selectedPixelData };
 
     // Create optimistic update for instant feedback
     const optimisticPixel: Pixel = {
@@ -160,8 +177,17 @@ export function PixelModal() {
       lastModified: new Date(),
     };
 
+    // Rollback function if transaction fails
+    const rollback = () => {
+      console.log('[PixelModal] Rolling back optimistic update');
+      updatePixel(originalPixel);
+    };
+
     try {
       updateStatus(txId, 'signing');
+
+      // Apply optimistic update BEFORE signing (instant feedback)
+      updatePixel(optimisticPixel);
 
       const result = await pixelService.setColor(
         walletState.address,
@@ -173,9 +199,6 @@ export function PixelModal() {
       completeTransaction(txId, result);
 
       if (result.success) {
-        // Update local state IMMEDIATELY with new color
-        updatePixel(optimisticPixel);
-
         // Sync from blockchain in background
         syncPixelAfterTransaction(selectedPixel.x, selectedPixel.y)
           .then((syncedPixel) => {
@@ -183,11 +206,18 @@ export function PixelModal() {
               updatePixel(syncedPixel);
             }
           })
-          .catch(() => {
-            // Keep optimistic data on error
+          .catch((err) => {
+            console.warn('[PixelModal] Sync failed after setColor:', err);
+            // Keep optimistic data on sync error (transaction succeeded)
           });
+      } else {
+        // Transaction failed - rollback
+        rollback();
       }
     } catch (error) {
+      // Transaction threw - rollback
+      rollback();
+
       const errorMessage = error instanceof Error ? error.message : 'Transaction failed';
       const isUserRejection = errorMessage.toLowerCase().includes('rejected') ||
                               errorMessage.toLowerCase().includes('cancelled') ||
@@ -210,6 +240,7 @@ export function PixelModal() {
     completeTransaction,
     updatePixel,
     syncPixelAfterTransaction,
+    isValidColor,
   ]);
 
   // Handle image upload complete
@@ -429,7 +460,7 @@ export function PixelModal() {
             )}
 
             {/* Insufficient Balance Warning - using hardcoded colors */}
-            {isConnected && isAvailable && walletBalance && !hasEnoughBalance && (
+            {isConnected && isAvailable && walletBalance && hasEnoughBalance === false && (
               <div className="mb-4 p-3 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/30">
                 <p className="text-sm text-[#EF4444] font-medium">
                   Insufficient Balance
@@ -456,14 +487,16 @@ export function PixelModal() {
                 onClick={handleBuy}
                 variant="primary"
                 fullWidth
-                disabled={isProcessing || !isCorrectNetwork || !hasEnoughBalance || loadingBalance}
+                disabled={isProcessing || !isCorrectNetwork || hasEnoughBalance !== true || loadingBalance}
                 isLoading={isProcessing || loadingBalance}
                 title={
                   !isCorrectNetwork
                     ? `Switch to ${env.STELLAR_NETWORK} to buy`
-                    : !hasEnoughBalance
+                    : hasEnoughBalance === false
                       ? 'Insufficient balance'
-                      : undefined
+                      : hasEnoughBalance === null
+                        ? 'Checking balance...'
+                        : undefined
                 }
               >
                 {loadingBalance

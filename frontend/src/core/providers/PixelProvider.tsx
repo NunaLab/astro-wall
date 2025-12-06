@@ -304,6 +304,7 @@ export function PixelProvider({ children }: PixelProviderProps) {
         dispatch({ type: 'LOAD_CONFIG_ERROR', error: 'Failed to load grid configuration' });
       }
     } catch (error) {
+      console.error('[PixelProvider] Failed to load grid config:', error);
       dispatch({
         type: 'LOAD_CONFIG_ERROR',
         error: error instanceof Error ? error.message : 'Unknown error loading config',
@@ -337,6 +338,7 @@ export function PixelProvider({ children }: PixelProviderProps) {
         allLoaded: true,
       });
     } catch (error) {
+      console.error('[PixelProvider] Failed to load all pixels:', error);
       dispatch({
         type: 'LOAD_PIXELS_ERROR',
         error: error instanceof Error ? error.message : 'Failed to load pixels',
@@ -373,6 +375,7 @@ export function PixelProvider({ children }: PixelProviderProps) {
         const pixels = await pixelService.getPixelsInRange(startX, startY, endX, endY);
         dispatch({ type: 'LOAD_PIXELS_SUCCESS', pixels, source: 'rpc' });
       } catch (error) {
+        console.error(`[PixelProvider] Failed to load pixels in range (${startX},${startY})-(${endX},${endY}):`, error);
         dispatch({
           type: 'LOAD_PIXELS_ERROR',
           error: error instanceof Error ? error.message : 'Failed to load pixels',
@@ -409,8 +412,9 @@ export function PixelProvider({ children }: PixelProviderProps) {
         // If freshPixel is null but we have cached data, keep the cached data
         // This prevents overwriting valid purchased pixels with null
       })
-      .catch(() => {
+      .catch((error) => {
         // On error, keep cached data (already displayed)
+        console.warn(`[PixelProvider] Background pixel sync failed for (${x},${y}):`, error);
       });
   }, [state.pixels]);
 
