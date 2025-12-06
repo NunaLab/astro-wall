@@ -28,7 +28,7 @@ const KNOWN_USER_PIXELS = [
 
 export function Header() {
   const { state: walletState, connect, disconnect, formatAddress, isCorrectNetwork } = useWallet();
-  const { state: pixelState, syncUserPixels, updatePixel } = usePixels();
+  const { state: pixelState, updatePixel } = usePixels();
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncedCount, setSyncedCount] = useState<number | null>(null);
 

@@ -10,7 +10,6 @@ import { useWallet } from '@/core/providers/WalletProvider';
 import { useTransactions } from '@/core/providers/TransactionProvider';
 import { pixelService } from '@/core/services/pixel.service';
 import { horizonService, AccountBalance } from '@/core/services/horizon.service';
-import { imageProcessingService } from '@/core/services/image-processing.service';
 import { Modal } from '@/shared/components/ui/Modal';
 import { Button } from '@/shared/components/ui/Button';
 import { Spinner } from '@/shared/components/ui/Spinner';
@@ -18,7 +17,7 @@ import { ImageUploadModal, type ImageUploadResult } from './ImageUploadModal';
 import { cn } from '@/shared/utils/cn';
 import { formatXLM, formatZone } from '@/shared/utils/format';
 import { env } from '@/core/config/env';
-import type { NormalizedArea, AreaPrice } from '@/core/contracts/types';
+import type { NormalizedArea } from '@/core/contracts/types';
 
 export function AreaPurchaseModal() {
   const {

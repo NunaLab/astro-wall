@@ -78,6 +78,7 @@ const getSizeStyles = (size: ButtonSize): CSSProperties => {
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   (
     {
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
       className: _className,
       variant = 'primary',
       size = 'md',

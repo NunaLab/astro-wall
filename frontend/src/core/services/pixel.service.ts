@@ -526,6 +526,7 @@ class PixelServiceClass {
    * Get all pixels owned by an address
    * Note: This is expensive - should be used sparingly
    */
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   async getPixelsByOwner(_ownerAddress: string): Promise<Pixel[]> {
     // This would need an indexer in production
     // For now, return empty - not implemented on-chain

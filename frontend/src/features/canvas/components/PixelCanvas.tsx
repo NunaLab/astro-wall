@@ -26,7 +26,7 @@ import {
   ZONE_STANDARD_MULTIPLIER,
   ZONE_EXTERIOR_MULTIPLIER,
 } from '@/core/config/constants';
-import type { PriceZone, SelectionMode, AreaSelection } from '@/core/contracts/types';
+import type { PriceZone } from '@/core/contracts/types';
 import { cn } from '@/shared/utils/cn';
 
 // =============================================================================
@@ -100,7 +100,6 @@ export function PixelCanvas() {
   const {
     state: pixelState,
     selectPixel,
-    loadPixelsInRange,
     setSelectionMode,
     selectArea,
     deselectArea,
@@ -766,7 +765,11 @@ export function PixelCanvas() {
 
       // Check if we're in area selection mode
       if (selectionMode === 'area') {
-        // Start area selection
+        // Clear previous area selection if exists (start fresh)
+        if (selectedArea) {
+          deselectArea();
+        }
+        // Start new area selection
         const gridPos = screenToGrid(e.clientX, e.clientY);
         if (gridPos) {
           setAreaSelecting(true);
@@ -807,7 +810,7 @@ export function PixelCanvas() {
       setIsDragging(false);
       setHasDragged(true); // Prevent tap on release
     }
-  }, [offsetX, offsetY, zoom, stopInertia, getPointerDistance, getPointerCenter, selectionMode, screenToGrid]);
+  }, [offsetX, offsetY, zoom, stopInertia, getPointerDistance, getPointerCenter, selectionMode, screenToGrid, selectedArea, deselectArea]);
 
   const handlePointerMove = useCallback((e: ReactPointerEvent) => {
     // Update this pointer's position
@@ -1116,8 +1119,10 @@ export function PixelCanvas() {
     if (isSpacePressed) return 'grab';
     if (isDragging) return 'grabbing';
     if (areaSelecting) return 'crosshair';
+    // In area mode, always show crosshair (don't show pointer on hover)
     if (selectionMode === 'area') return 'crosshair';
-    if (hoveredPixel) return 'pointer';
+    // Only show pointer in single mode when hovering a pixel
+    if (hoveredPixel && selectionMode === 'single') return 'pointer';
     return 'crosshair';
   };
 

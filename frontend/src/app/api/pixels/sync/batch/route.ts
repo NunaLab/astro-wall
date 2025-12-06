@@ -13,10 +13,6 @@ import { getRedis, REDIS_KEYS } from '@/core/config/redis';
 
 export const runtime = 'edge';
 
-interface BatchSyncRequest {
-  coordinates: Array<{ x: number; y: number }>;
-}
-
 // Note: This endpoint receives pre-fetched pixel data from the client
 // because the blockchain SDK is too heavy for Edge runtime
 

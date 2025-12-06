@@ -335,7 +335,9 @@ class SorobanServiceClass {
         // NOT_FOUND - keep waiting
         await this.sleep(1000);
         attempts++;
-      } catch {
+      } catch (error) {
+        // Log error but continue polling - could be transient network issue
+        console.warn(`[Soroban] Transaction check attempt ${attempts + 1} failed:`, error);
         await this.sleep(1000);
         attempts++;
       }

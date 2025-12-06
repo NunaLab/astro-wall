@@ -13,7 +13,6 @@ import { NextResponse } from 'next/server';
 import {
   Contract,
   rpc,
-  xdr,
   scValToNative,
   nativeToScVal,
   TransactionBuilder,

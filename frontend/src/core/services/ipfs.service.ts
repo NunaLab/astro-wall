@@ -113,6 +113,7 @@ class IPFSServiceClass {
    * Fallback: Upload to public IPFS (web3.storage or similar)
    * For demo purposes when Pinata is not configured
    */
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   private async uploadToPublicIPFS(_file: File): Promise<IPFSUploadResult> {
     // For now, return an error prompting user to configure Pinata
     // In production, you could integrate with web3.storage or nft.storage

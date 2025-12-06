@@ -39,15 +39,6 @@ export interface SorobanSaleListing {
   listed_at: bigint; // u64 timestamp
 }
 
-/** Merge info for combined pixels */
-export interface SorobanMergeInfo {
-  parent_x: number; // u32
-  parent_y: number; // u32
-  width: number; // u32
-  height: number; // u32
-  image_hash: Uint8Array; // BytesN<32>
-}
-
 /** Rental listing from rental contract */
 export interface SorobanRentalListing {
   owner: string; // Address
@@ -210,20 +201,6 @@ export interface WalletState {
 // =============================================================================
 // Canvas Types
 // =============================================================================
-
-export interface CanvasViewport {
-  startX: number;
-  startY: number;
-  endX: number;
-  endY: number;
-}
-
-export interface CanvasState {
-  zoom: number;
-  offsetX: number;
-  offsetY: number;
-  isDragging: boolean;
-}
 
 export interface SelectedPixel {
   x: number;

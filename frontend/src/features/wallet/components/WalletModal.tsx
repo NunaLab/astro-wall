@@ -34,10 +34,12 @@ export function WalletModal({
   isConnecting,
 }: WalletModalProps) {
   const [selectedWalletId, setSelectedWalletId] = useState<string | null>(null);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
 
   // Reset state and close modal
   const handleClose = useCallback(() => {
     setSelectedWalletId(null);
+    setConnectionError(null);
     onClose();
   }, [onClose]);
 
@@ -50,11 +52,16 @@ export function WalletModal({
       }
 
       setSelectedWalletId(wallet.id);
+      setConnectionError(null);
       try {
         await onSelectWallet(wallet);
         handleClose();
       } catch (error) {
         console.error('Failed to connect wallet:', error);
+        const errorMessage = error instanceof Error
+          ? error.message
+          : 'Failed to connect. Please try again.';
+        setConnectionError(errorMessage);
         setSelectedWalletId(null);
       }
     },
@@ -75,6 +82,14 @@ export function WalletModal({
       </Modal.Header>
 
       <Modal.Body>
+        {/* Connection Error */}
+        {connectionError && (
+          <div className="mb-4 p-3 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/30">
+            <p className="text-sm text-[#EF4444] font-medium">Connection Failed</p>
+            <p className="text-xs text-[#A8A8A8] mt-1">{connectionError}</p>
+          </div>
+        )}
+
         {/* Available Wallets - using hardcoded colors */}
         {availableWallets.length > 0 && (
           <div className="space-y-2">
