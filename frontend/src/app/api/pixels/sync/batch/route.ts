@@ -31,12 +31,37 @@ interface BatchSyncWithDataRequest {
   pixels: PixelData[];
 }
 
+// Security: Limit batch size to prevent abuse
+const MAX_BATCH_SIZE = 500;
+const MAX_REQUEST_SIZE_BYTES = 5 * 1024 * 1024; // 5MB
+
 export async function POST(request: Request) {
   try {
+    // Check Content-Length header to prevent large payload attacks
+    const contentLength = request.headers.get('content-length');
+    if (contentLength && parseInt(contentLength, 10) > MAX_REQUEST_SIZE_BYTES) {
+      return NextResponse.json(
+        { success: false, error: `Request too large. Maximum size is ${MAX_REQUEST_SIZE_BYTES / 1024 / 1024}MB` },
+        { status: 413 }
+      );
+    }
+
     const body = await request.json();
 
     // Check if this is a request with pixel data or just coordinates
     if (body.pixels && Array.isArray(body.pixels)) {
+      // Enforce batch size limit
+      if (body.pixels.length > MAX_BATCH_SIZE) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Batch size exceeds limit. Maximum ${MAX_BATCH_SIZE} pixels per request, received ${body.pixels.length}`,
+            hint: 'Split your request into smaller batches',
+          },
+          { status: 400 }
+        );
+      }
+
       // Direct sync with provided pixel data
       return await syncWithPixelData(body as BatchSyncWithDataRequest);
     }
@@ -130,6 +155,10 @@ export async function GET() {
       method: 'POST',
       description: 'Sync pixels to Redis cache',
       usage: 'Send pixel data fetched from blockchain',
+      limits: {
+        maxBatchSize: MAX_BATCH_SIZE,
+        maxRequestSize: `${MAX_REQUEST_SIZE_BYTES / 1024 / 1024}MB`,
+      },
       example: {
         pixels: [
           {

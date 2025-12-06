@@ -96,6 +96,7 @@ export function PixelCanvas() {
   const containerRef = useRef<HTMLDivElement>(null);
   const animationRef = useRef<number | null>(null);
   const inertiaRef = useRef<number | null>(null);
+  const isMountedRef = useRef(true); // Track mounted state to prevent memory leaks
 
   const {
     state: pixelState,
@@ -637,12 +638,19 @@ export function PixelCanvas() {
     }
 
     const animate = () => {
+      // Prevent memory leak: don't update state if unmounted
+      if (!isMountedRef.current) {
+        inertiaRef.current = null;
+        return;
+      }
+
       vel.vx *= INERTIA_FRICTION;
       vel.vy *= INERTIA_FRICTION;
 
       if (Math.abs(vel.vx) < INERTIA_MIN_VELOCITY && Math.abs(vel.vy) < INERTIA_MIN_VELOCITY) {
         vel.vx = 0;
         vel.vy = 0;
+        inertiaRef.current = null;
         return;
       }
 
@@ -1003,6 +1011,12 @@ export function PixelCanvas() {
     const centerY = canvas.height / 2;
 
     const animate = (currentTime: number) => {
+      // Prevent memory leak: don't update state if unmounted
+      if (!isMountedRef.current) {
+        animationRef.current = null;
+        return;
+      }
+
       const elapsed = currentTime - startTime;
       const progress = Math.min(elapsed / ZOOM_ANIMATION_DURATION, 1);
       const eased = easeOutCubic(progress);
@@ -1021,6 +1035,8 @@ export function PixelCanvas() {
 
       if (progress < 1) {
         animationRef.current = requestAnimationFrame(animate);
+      } else {
+        animationRef.current = null;
       }
     };
 
@@ -1065,6 +1081,12 @@ export function PixelCanvas() {
     const startTime = performance.now();
 
     const animate = (currentTime: number) => {
+      // Prevent memory leak: don't update state if unmounted
+      if (!isMountedRef.current) {
+        animationRef.current = null;
+        return;
+      }
+
       const elapsed = currentTime - startTime;
       const progress = Math.min(elapsed / ZOOM_ANIMATION_DURATION, 1);
       const eased = easeOutCubic(progress);
@@ -1081,6 +1103,8 @@ export function PixelCanvas() {
 
       if (progress < 1) {
         animationRef.current = requestAnimationFrame(animate);
+      } else {
+        animationRef.current = null;
       }
     };
 
@@ -1109,9 +1133,17 @@ export function PixelCanvas() {
 
   // Cleanup animations on unmount
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
-      if (animationRef.current) cancelAnimationFrame(animationRef.current);
-      if (inertiaRef.current) cancelAnimationFrame(inertiaRef.current);
+      isMountedRef.current = false; // Prevent state updates after unmount
+      if (animationRef.current) {
+        cancelAnimationFrame(animationRef.current);
+        animationRef.current = null;
+      }
+      if (inertiaRef.current) {
+        cancelAnimationFrame(inertiaRef.current);
+        inertiaRef.current = null;
+      }
     };
   }, []);
 

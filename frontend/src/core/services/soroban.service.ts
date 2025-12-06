@@ -42,6 +42,48 @@ export interface SimulationResult<T = unknown> {
 }
 
 // =============================================================================
+// Retry Configuration
+// =============================================================================
+
+const RETRY_CONFIG = {
+  maxRetries: 3,
+  baseDelayMs: 1000,
+  maxDelayMs: 10000,
+  // Error patterns that indicate rate limiting or transient failures
+  retryableErrors: [
+    'rate limit',
+    'too many requests',
+    '429',
+    'timeout',
+    'ETIMEDOUT',
+    'ECONNRESET',
+    'network error',
+    'failed to fetch',
+  ],
+};
+
+/**
+ * Check if an error is retryable (rate limit or transient network error)
+ */
+function isRetryableError(error: unknown): boolean {
+  const errorMessage = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return RETRY_CONFIG.retryableErrors.some((pattern) => errorMessage.includes(pattern));
+}
+
+/**
+ * Calculate delay with exponential backoff and jitter
+ */
+function getBackoffDelay(attempt: number): number {
+  const delay = Math.min(
+    RETRY_CONFIG.baseDelayMs * Math.pow(2, attempt),
+    RETRY_CONFIG.maxDelayMs
+  );
+  // Add 10-30% jitter to prevent thundering herd
+  const jitter = delay * (0.1 + Math.random() * 0.2);
+  return delay + jitter;
+}
+
+// =============================================================================
 // Soroban Service Class
 // =============================================================================
 
@@ -59,6 +101,39 @@ class SorobanServiceClass {
   constructor() {
     this.networkConfig = getNetworkConfig(env.STELLAR_NETWORK);
     this.rpcServer = new rpc.Server(this.networkConfig.rpcUrl);
+  }
+
+  /**
+   * Execute an async operation with retry and exponential backoff
+   */
+  private async withRetry<T>(
+    operation: () => Promise<T>,
+    context: string
+  ): Promise<T> {
+    let lastError: unknown;
+
+    for (let attempt = 0; attempt <= RETRY_CONFIG.maxRetries; attempt++) {
+      try {
+        return await operation();
+      } catch (error) {
+        lastError = error;
+
+        if (attempt < RETRY_CONFIG.maxRetries && isRetryableError(error)) {
+          const delay = getBackoffDelay(attempt);
+          console.warn(
+            `[Soroban] ${context} failed (attempt ${attempt + 1}/${RETRY_CONFIG.maxRetries + 1}), ` +
+            `retrying in ${Math.round(delay)}ms:`,
+            error instanceof Error ? error.message : error
+          );
+          await this.sleep(delay);
+        } else {
+          // Non-retryable error or max retries reached
+          throw error;
+        }
+      }
+    }
+
+    throw lastError;
   }
 
   /**
@@ -98,10 +173,13 @@ class SorobanServiceClass {
   }
 
   /**
-   * Get account from RPC
+   * Get account from RPC with retry
    */
   async getAccount(address: string): Promise<Account> {
-    return this.rpcServer.getAccount(address);
+    return this.withRetry(
+      () => this.rpcServer.getAccount(address),
+      `getAccount(${address.slice(0, 8)}...)`
+    );
   }
 
   /**
@@ -171,7 +249,10 @@ class SorobanServiceClass {
         .setTimeout(TX_TIMEOUT_SECONDS)
         .build();
 
-      const simulation = await this.rpcServer.simulateTransaction(tx);
+      const simulation = await this.withRetry(
+        () => this.rpcServer.simulateTransaction(tx),
+        `simulateTransaction(${method})`
+      );
 
       if (rpc.Api.isSimulationError(simulation)) {
         return {
@@ -241,8 +322,11 @@ class SorobanServiceClass {
         .setTimeout(TX_TIMEOUT_SECONDS)
         .build();
 
-      // Simulate to get footprint and auth
-      const simulation = await this.rpcServer.simulateTransaction(tx);
+      // Simulate to get footprint and auth (with retry for rate limits)
+      const simulation = await this.withRetry(
+        () => this.rpcServer.simulateTransaction(tx),
+        `simulateTransaction(${method})`
+      );
 
       if (rpc.Api.isSimulationError(simulation)) {
         return { success: false, error: simulation.error };
@@ -268,8 +352,11 @@ class SorobanServiceClass {
         this.networkConfig.networkPassphrase
       );
 
-      // Submit transaction
-      const sendResponse = await this.rpcServer.sendTransaction(signedTx);
+      // Submit transaction (with retry for rate limits)
+      const sendResponse = await this.withRetry(
+        () => this.rpcServer.sendTransaction(signedTx),
+        'sendTransaction'
+      );
 
       if (sendResponse.status === 'ERROR') {
         return {

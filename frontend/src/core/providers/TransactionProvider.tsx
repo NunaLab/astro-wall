@@ -9,11 +9,14 @@ import React, {
   useContext,
   useReducer,
   useCallback,
+  useEffect,
+  useRef,
   ReactNode,
 } from 'react';
 import type { Transaction, TransactionType, TransactionStatus } from '../contracts/types';
 import type { TransactionResult } from '../services/soroban.service';
 import { TOAST_DURATION_MS } from '../config/constants';
+import { useWallet } from './WalletProvider';
 
 // =============================================================================
 // State
@@ -163,6 +166,39 @@ interface TransactionProviderProps {
 
 export function TransactionProvider({ children }: TransactionProviderProps) {
   const [state, dispatch] = useReducer(transactionReducer, initialState);
+  const { state: walletState } = useWallet();
+  const prevWalletAddressRef = useRef<string | null>(null);
+
+  // Watch for wallet disconnects mid-transaction
+  useEffect(() => {
+    const wasConnected = prevWalletAddressRef.current !== null;
+    const isNowDisconnected = walletState.address === null;
+    const hasInProgressTransaction = state.transactions.some(
+      (tx) => tx.status === 'pending' || tx.status === 'signing' || tx.status === 'confirming'
+    );
+
+    // If wallet was connected, is now disconnected, and we have in-progress transactions
+    if (wasConnected && isNowDisconnected && hasInProgressTransaction) {
+      console.warn('[TransactionProvider] Wallet disconnected mid-transaction, failing pending transactions');
+
+      // Fail all in-progress transactions
+      state.transactions
+        .filter((tx) => tx.status === 'pending' || tx.status === 'signing' || tx.status === 'confirming')
+        .forEach((tx) => {
+          dispatch({
+            type: 'COMPLETE_TRANSACTION',
+            id: tx.id,
+            result: {
+              success: false,
+              error: 'Wallet disconnected. Please reconnect and try again.',
+            },
+          });
+        });
+    }
+
+    // Update the ref with current address
+    prevWalletAddressRef.current = walletState.address;
+  }, [walletState.address, state.transactions]);
 
   // Generate unique transaction ID
   const generateId = useCallback((): string => {

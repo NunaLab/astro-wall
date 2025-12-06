@@ -5,6 +5,7 @@
 // =============================================================================
 
 import React, { ReactNode } from 'react';
+import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { WalletProvider } from './WalletProvider';
 import { PixelProvider } from './PixelProvider';
 import { TransactionProvider } from './TransactionProvider';
@@ -15,11 +16,13 @@ interface AppProvidersProps {
 
 export function AppProviders({ children }: AppProvidersProps) {
   return (
-    <WalletProvider>
-      <TransactionProvider>
-        <PixelProvider>{children}</PixelProvider>
-      </TransactionProvider>
-    </WalletProvider>
+    <ErrorBoundary>
+      <WalletProvider>
+        <TransactionProvider>
+          <PixelProvider>{children}</PixelProvider>
+        </TransactionProvider>
+      </WalletProvider>
+    </ErrorBoundary>
   );
 }
 
