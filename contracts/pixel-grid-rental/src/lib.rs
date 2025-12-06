@@ -12,7 +12,7 @@
 
 #![no_std]
 
-use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, token, Address, Env, Symbol};
+use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, token, vec, Address, Env, IntoVal, Symbol};
 
 // ============================================================================
 // CONSTANTES DE FEES - 3% para el equipo en TODAS las operaciones
@@ -147,10 +147,13 @@ impl PixelGridRental {
         let config = Self::get_config(&env);
         Self::require_not_paused(&config);
 
-        // TODO: Verificar ownership en el contrato principal
-        // let pixel_client = PixelGridCoreClient::new(&env, &config.pixel_grid_contract);
-        // let pixel_owner = pixel_client.get_owner(&x, &y);
-        // assert!(pixel_owner == Some(owner.clone()), "Not pixel owner");
+        // Verify ownership in core contract via cross-contract call
+        let pixel_owner: Option<Address> = env.invoke_contract(
+            &config.pixel_grid_contract,
+            &Symbol::new(&env, "get_owner"),
+            vec![&env, x.into_val(&env), y.into_val(&env)],
+        );
+        assert!(pixel_owner == Some(owner.clone()), "Not pixel owner");
 
         assert!(price_per_day > 0, "Invalid price");
         assert!(min_duration >= SECONDS_PER_DAY, "Min 1 day");
@@ -470,10 +473,45 @@ mod test {
     use super::*;
     use soroban_sdk::testutils::{Address as _, Ledger as _};
 
+    // ========================================================================
+    // MOCK PIXEL CONTRACT - Para pruebas de integración con ownership
+    // ========================================================================
+
+    mod mock_pixel {
+        use soroban_sdk::{contract, contractimpl, Address, Env, symbol_short};
+
+        #[contract]
+        pub struct MockPixelContract;
+
+        #[contractimpl]
+        impl MockPixelContract {
+            pub fn set_owner(env: Env, x: u32, y: u32, owner: Address) {
+                let key = (symbol_short!("owner"), x, y);
+                env.storage().persistent().set(&key, &owner);
+            }
+
+            pub fn get_owner(env: Env, x: u32, y: u32) -> Option<Address> {
+                let key = (symbol_short!("owner"), x, y);
+                env.storage().persistent().get(&key)
+            }
+        }
+    }
+
     /// Crea un token de prueba y lo registra en el entorno
     fn create_test_token(env: &Env, admin: &Address) -> Address {
         let token_id = env.register_stellar_asset_contract_v2(admin.clone());
         token_id.address()
+    }
+
+    /// Crea un mock del pixel contract para pruebas
+    fn create_mock_pixel_contract(env: &Env) -> Address {
+        env.register_contract(None, mock_pixel::MockPixelContract)
+    }
+
+    /// Configura ownership de un pixel en el mock contract
+    fn set_pixel_owner(env: &Env, pixel_contract: &Address, x: u32, y: u32, owner: &Address) {
+        let client = mock_pixel::MockPixelContractClient::new(env, pixel_contract);
+        client.set_owner(&x, &y, owner);
     }
 
     /// Mintea tokens a una dirección para pruebas
@@ -489,7 +527,7 @@ mod test {
         let client = PixelGridRentalClient::new(&env, &contract_id);
 
         let admin = Address::generate(&env);
-        let pixel_contract = Address::generate(&env);
+        let pixel_contract = create_mock_pixel_contract(&env);
         let treasury = Address::generate(&env);
         let native_token = create_test_token(&env, &admin);
 
@@ -510,12 +548,15 @@ mod test {
         let client = PixelGridRentalClient::new(&env, &contract_id);
 
         let admin = Address::generate(&env);
-        let pixel_contract = Address::generate(&env);
+        let pixel_contract = create_mock_pixel_contract(&env);
         let treasury = Address::generate(&env);
         let native_token = create_test_token(&env, &admin);
         let owner = Address::generate(&env);
 
         client.initialize(&admin, &pixel_contract, &treasury, &native_token);
+
+        // Configurar ownership en el mock contract
+        set_pixel_owner(&env, &pixel_contract, 50, 50, &owner);
 
         // Listar píxel
         client.list_for_rent(
@@ -542,7 +583,7 @@ mod test {
         let client = PixelGridRentalClient::new(&env, &contract_id);
 
         let admin = Address::generate(&env);
-        let pixel_contract = Address::generate(&env);
+        let pixel_contract = create_mock_pixel_contract(&env);
         let treasury = Address::generate(&env);
         let native_token = create_test_token(&env, &admin);
         let owner = Address::generate(&env);
@@ -552,6 +593,9 @@ mod test {
 
         // Mintear tokens al renter para pagar el alquiler
         mint_tokens(&env, &native_token, &admin, &renter, 100_000_000); // 10 XLM
+
+        // Configurar ownership en el mock contract
+        set_pixel_owner(&env, &pixel_contract, 50, 50, &owner);
 
         // Listar píxel: 1 XLM por día
         client.list_for_rent(&owner, &50, &50, &10_000_000, &86400, &604800);
@@ -593,13 +637,16 @@ mod test {
         let client = PixelGridRentalClient::new(&env, &contract_id);
 
         let admin = Address::generate(&env);
-        let pixel_contract = Address::generate(&env);
+        let pixel_contract = create_mock_pixel_contract(&env);
         let treasury = Address::generate(&env);
         let native_token = create_test_token(&env, &admin);
         let owner = Address::generate(&env);
         let renter = Address::generate(&env);
 
         client.initialize(&admin, &pixel_contract, &treasury, &native_token);
+
+        // Configurar ownership en el mock contract
+        set_pixel_owner(&env, &pixel_contract, 50, 50, &owner);
 
         // Dar tokens al renter
         mint_tokens(&env, &native_token, &admin, &renter, 100_000_000);
@@ -627,12 +674,15 @@ mod test {
         let client = PixelGridRentalClient::new(&env, &contract_id);
 
         let admin = Address::generate(&env);
-        let pixel_contract = Address::generate(&env);
+        let pixel_contract = create_mock_pixel_contract(&env);
         let treasury = Address::generate(&env);
         let native_token = create_test_token(&env, &admin);
         let owner = Address::generate(&env);
 
         client.initialize(&admin, &pixel_contract, &treasury, &native_token);
+
+        // Configurar ownership en el mock contract
+        set_pixel_owner(&env, &pixel_contract, 50, 50, &owner);
 
         client.list_for_rent(
             &owner, &50, &50, &10_000_000, // 1 XLM por día
@@ -657,12 +707,15 @@ mod test {
         let client = PixelGridRentalClient::new(&env, &contract_id);
 
         let admin = Address::generate(&env);
-        let pixel_contract = Address::generate(&env);
+        let pixel_contract = create_mock_pixel_contract(&env);
         let treasury = Address::generate(&env);
         let native_token = create_test_token(&env, &admin);
         let owner = Address::generate(&env);
 
         client.initialize(&admin, &pixel_contract, &treasury, &native_token);
+
+        // Configurar ownership en el mock contract
+        set_pixel_owner(&env, &pixel_contract, 50, 50, &owner);
 
         // Listar y luego deslistar
         client.list_for_rent(&owner, &50, &50, &10_000_000, &86400, &604800);
@@ -685,7 +738,7 @@ mod test {
         let client = PixelGridRentalClient::new(&env, &contract_id);
 
         let admin = Address::generate(&env);
-        let pixel_contract = Address::generate(&env);
+        let pixel_contract = create_mock_pixel_contract(&env);
         let treasury = Address::generate(&env);
         let native_token = create_test_token(&env, &admin);
         let owner = Address::generate(&env);
@@ -695,6 +748,9 @@ mod test {
 
         // Dar tokens al renter
         mint_tokens(&env, &native_token, &admin, &renter, 100_000_000);
+
+        // Configurar ownership en el mock contract
+        set_pixel_owner(&env, &pixel_contract, 50, 50, &owner);
 
         client.list_for_rent(&owner, &50, &50, &10_000_000, &86400, &604800);
         client.rent(&renter, &50, &50, &86400);
@@ -726,7 +782,7 @@ mod test {
         let client = PixelGridRentalClient::new(&env, &contract_id);
 
         let admin = Address::generate(&env);
-        let pixel_contract = Address::generate(&env);
+        let pixel_contract = create_mock_pixel_contract(&env);
         let treasury = Address::generate(&env);
         let native_token = create_test_token(&env, &admin);
         let owner = Address::generate(&env);
@@ -734,6 +790,9 @@ mod test {
 
         client.initialize(&admin, &pixel_contract, &treasury, &native_token);
         mint_tokens(&env, &native_token, &admin, &renter, 100_000_000);
+
+        // Configurar ownership en el mock contract
+        set_pixel_owner(&env, &pixel_contract, 50, 50, &owner);
 
         client.list_for_rent(&owner, &50, &50, &10_000_000, &86400, &604800);
         client.rent(&renter, &50, &50, &86400);

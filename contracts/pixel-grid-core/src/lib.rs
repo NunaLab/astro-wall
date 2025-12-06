@@ -12,8 +12,8 @@
 #![no_std]
 
 use soroban_sdk::{
-    contract, contractimpl, contracttype, symbol_short, token, Address, BytesN, Env, Map, Symbol,
-    Vec,
+    contract, contractimpl, contracttype, symbol_short, token, vec, Address, BytesN, Env, IntoVal,
+    Map, Symbol, Vec,
 };
 
 // ============================================================================
@@ -474,7 +474,7 @@ impl PixelGridCore {
             .expect("Pixel not found");
 
         // Verificar autorización (dueño o renter válido)
-        Self::require_pixel_auth(&env, &config, &caller, &pixel);
+        Self::require_pixel_auth(&env, &config, &caller, &pixel, x, y);
 
         // Actualizar color
         pixel.color = color;
@@ -511,7 +511,7 @@ impl PixelGridCore {
             .get(&pixel_key)
             .expect("Pixel not found");
 
-        Self::require_pixel_auth(&env, &config, &caller, &pixel);
+        Self::require_pixel_auth(&env, &config, &caller, &pixel, x, y);
 
         pixel.image_hash = image_hash.clone();
         pixel.link_url = link_url.clone();
@@ -759,20 +759,23 @@ impl PixelGridCore {
         }
     }
 
-    fn require_pixel_auth(_env: &Env, _config: &GridConfig, caller: &Address, pixel: &Pixel) {
+    fn require_pixel_auth(env: &Env, config: &GridConfig, caller: &Address, pixel: &Pixel, x: u32, y: u32) {
         // Verificar si es el dueño
         if pixel.owner == *caller {
             return;
         }
 
-        // TODO: Verificar con contrato de rental si hay renter válido
-        // if let Some(rental_addr) = &config.rental_contract {
-        //     let rental_client = PixelGridRentalClient::new(env, rental_addr);
-        //     let authorized = rental_client.get_authorized_user(...);
-        //     if authorized == *caller {
-        //         return;
-        //     }
-        // }
+        // Verificar con contrato de rental si hay renter válido
+        if let Some(rental_addr) = &config.rental_contract {
+            let authorized_user: Option<Address> = env.invoke_contract(
+                rental_addr,
+                &Symbol::new(env, "get_authorized_user"),
+                vec![env, x.into_val(env), y.into_val(env)],
+            );
+            if authorized_user == Some(caller.clone()) {
+                return;
+            }
+        }
 
         panic!("Not authorized");
     }
