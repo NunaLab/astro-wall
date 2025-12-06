@@ -101,7 +101,7 @@ export function RentalSection({
 
   // Handle list for rent
   const handleList = useCallback(async () => {
-    if (!walletAddress) return;
+    if (!isConnected || !walletAddress) return;
     setFormError(null);
 
     const price = parseFloat(pricePerDay);
@@ -157,11 +157,11 @@ export function RentalSection({
     } finally {
       setIsProcessing(false);
     }
-  }, [walletAddress, x, y, pricePerDay, minDays, maxDays, startTransaction, updateStatus, completeTransaction, onRefresh]);
+  }, [isConnected, walletAddress, x, y, pricePerDay, minDays, maxDays, startTransaction, updateStatus, completeTransaction, onRefresh]);
 
   // Handle unlist
   const handleUnlist = useCallback(async () => {
-    if (!walletAddress) return;
+    if (!isConnected || !walletAddress) return;
 
     setIsProcessing(true);
     const txId = startTransaction('unlist', `Removing pixel (${x}, ${y}) from rental`, { x, y });
@@ -183,11 +183,11 @@ export function RentalSection({
     } finally {
       setIsProcessing(false);
     }
-  }, [walletAddress, x, y, startTransaction, updateStatus, completeTransaction, onRefresh]);
+  }, [isConnected, walletAddress, x, y, startTransaction, updateStatus, completeTransaction, onRefresh]);
 
   // Handle rent
   const handleRent = useCallback(async () => {
-    if (!walletAddress) return;
+    if (!isConnected || !walletAddress) return;
 
     const days = parseInt(rentDays, 10);
     if (isNaN(days) || days <= 0) return;
@@ -219,11 +219,11 @@ export function RentalSection({
     } finally {
       setIsProcessing(false);
     }
-  }, [walletAddress, x, y, rentDays, startTransaction, updateStatus, completeTransaction, onRefresh]);
+  }, [isConnected, walletAddress, x, y, rentDays, startTransaction, updateStatus, completeTransaction, onRefresh]);
 
   // Handle dispute
   const handleDispute = useCallback(async () => {
-    if (!walletAddress) return;
+    if (!isConnected || !walletAddress) return;
 
     setIsProcessing(true);
     const txId = startTransaction('dispute', `Disputing rental for pixel (${x}, ${y})`, { x, y });
@@ -246,7 +246,7 @@ export function RentalSection({
     } finally {
       setIsProcessing(false);
     }
-  }, [walletAddress, x, y, startTransaction, updateStatus, completeTransaction, onRefresh]);
+  }, [isConnected, walletAddress, x, y, startTransaction, updateStatus, completeTransaction, onRefresh]);
 
   if (!rentalEnabled) {
     return null;

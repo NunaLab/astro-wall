@@ -11,6 +11,7 @@ import React, {
   useReducer,
   useCallback,
   useEffect,
+  useRef,
   ReactNode,
 } from 'react';
 import { pixelService } from '../services/pixel.service';
@@ -291,6 +292,22 @@ interface PixelProviderProps {
 export function PixelProvider({ children }: PixelProviderProps) {
   const [state, dispatch] = useReducer(pixelReducer, initialState);
 
+  // Track mounted state to prevent updates after unmount
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  // Safe dispatch that checks if mounted
+  const safeDispatch = useCallback((action: PixelAction) => {
+    if (isMountedRef.current) {
+      dispatch(action);
+    }
+  }, []);
+
   // Load grid configuration - FAST (uses fallback immediately)
   const loadGridConfig = useCallback(async () => {
     dispatch({ type: 'LOAD_CONFIG_START' });
@@ -323,7 +340,7 @@ export function PixelProvider({ children }: PixelProviderProps) {
     if (state.allPixelsLoaded && state.pixels.size > 0) return;
     if (!state.gridConfig) return;
 
-    dispatch({ type: 'LOAD_PIXELS_START' });
+    safeDispatch({ type: 'LOAD_PIXELS_START' });
 
     try {
       const { width, height } = state.gridConfig;
@@ -331,7 +348,8 @@ export function PixelProvider({ children }: PixelProviderProps) {
       // Load from Redis API (fast, ~100ms)
       const freshPixels = await pixelBatchService.loadAllPixels(width, height);
 
-      dispatch({
+      // Check if still mounted before updating state
+      safeDispatch({
         type: 'LOAD_PIXELS_SUCCESS',
         pixels: freshPixels,
         source: 'rpc',
@@ -339,12 +357,12 @@ export function PixelProvider({ children }: PixelProviderProps) {
       });
     } catch (error) {
       console.error('[PixelProvider] Failed to load all pixels:', error);
-      dispatch({
+      safeDispatch({
         type: 'LOAD_PIXELS_ERROR',
         error: error instanceof Error ? error.message : 'Failed to load pixels',
       });
     }
-  }, [state.allPixelsLoaded, state.pixels.size, state.gridConfig]);
+  }, [state.allPixelsLoaded, state.pixels.size, state.gridConfig, safeDispatch]);
 
   // Auto-load pixels AFTER UI is ready (non-blocking, low priority)
   // Uses requestIdleCallback for best performance
@@ -369,20 +387,20 @@ export function PixelProvider({ children }: PixelProviderProps) {
   // Load pixels in a range (for viewport) - used when Mercury is unavailable
   const loadPixelsInRange = useCallback(
     async (startX: number, startY: number, endX: number, endY: number) => {
-      dispatch({ type: 'LOAD_PIXELS_START' });
+      safeDispatch({ type: 'LOAD_PIXELS_START' });
 
       try {
         const pixels = await pixelService.getPixelsInRange(startX, startY, endX, endY);
-        dispatch({ type: 'LOAD_PIXELS_SUCCESS', pixels, source: 'rpc' });
+        safeDispatch({ type: 'LOAD_PIXELS_SUCCESS', pixels, source: 'rpc' });
       } catch (error) {
         console.error(`[PixelProvider] Failed to load pixels in range (${startX},${startY})-(${endX},${endY}):`, error);
-        dispatch({
+        safeDispatch({
           type: 'LOAD_PIXELS_ERROR',
           error: error instanceof Error ? error.message : 'Failed to load pixels',
         });
       }
     },
-    []
+    [safeDispatch]
   );
 
   // Select a pixel - INSTANT feedback from cache, verify in background
@@ -403,10 +421,10 @@ export function PixelProvider({ children }: PixelProviderProps) {
     pixelSyncService.getPixel(x, y, { forceRefresh: true })
       .then((freshPixel) => {
         if (freshPixel) {
-          // Got valid fresh data - update if different from cache
+          // Got valid fresh data - update if different from cache (use safeDispatch for async)
           if (!cachedPixel || JSON.stringify(freshPixel) !== JSON.stringify(cachedPixel)) {
-            dispatch({ type: 'LOAD_SELECTED_SUCCESS', pixel: freshPixel, price });
-            dispatch({ type: 'UPDATE_PIXEL', pixel: freshPixel });
+            safeDispatch({ type: 'LOAD_SELECTED_SUCCESS', pixel: freshPixel, price });
+            safeDispatch({ type: 'UPDATE_PIXEL', pixel: freshPixel });
           }
         }
         // If freshPixel is null but we have cached data, keep the cached data
@@ -416,7 +434,7 @@ export function PixelProvider({ children }: PixelProviderProps) {
         // On error, keep cached data (already displayed)
         console.warn(`[PixelProvider] Background pixel sync failed for (${x},${y}):`, error);
       });
-  }, [state.pixels]);
+  }, [state.pixels, safeDispatch]);
 
   // Deselect current pixel
   const deselectPixel = useCallback(() => {

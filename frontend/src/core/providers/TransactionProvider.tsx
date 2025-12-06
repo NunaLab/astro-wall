@@ -200,9 +200,17 @@ export function TransactionProvider({ children }: TransactionProviderProps) {
     prevWalletAddressRef.current = walletState.address;
   }, [walletState.address, state.transactions]);
 
-  // Generate unique transaction ID
+  // Generate unique transaction ID using crypto.randomUUID for collision resistance
   const generateId = useCallback((): string => {
-    return `tx_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+    // Use crypto.randomUUID if available (all modern browsers), fallback to composite ID
+    if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+      return `tx_${crypto.randomUUID()}`;
+    }
+    // Fallback: combine timestamp + high-res time + random for uniqueness
+    const timestamp = Date.now();
+    const highRes = typeof performance !== 'undefined' ? performance.now() : 0;
+    const random = Math.random().toString(36).slice(2, 11);
+    return `tx_${timestamp}_${Math.floor(highRes * 1000)}_${random}`;
   }, []);
 
   // Start a new transaction

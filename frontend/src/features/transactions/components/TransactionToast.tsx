@@ -46,18 +46,19 @@ export function TransactionToast() {
       case 'success':
         return 'Transaction confirmed on blockchain!';
       case 'error':
-        // Provide user-friendly error messages
+        // Provide user-friendly error messages (case-insensitive matching)
         const error = activeTransaction.error || 'Transaction failed';
-        if (error.includes('cancelled')) {
+        const errorLower = error.toLowerCase();
+        if (errorLower.includes('cancelled') || errorLower.includes('canceled') || errorLower.includes('rejected') || errorLower.includes('denied')) {
           return 'You cancelled the transaction';
         }
-        if (error.includes('insufficient') || error.includes('balance')) {
+        if (errorLower.includes('insufficient') || errorLower.includes('balance')) {
           return 'Insufficient XLM balance for this transaction';
         }
-        if (error.includes('timeout')) {
+        if (errorLower.includes('timeout')) {
           return 'Transaction timed out - please try again';
         }
-        if (error.includes('network')) {
+        if (errorLower.includes('network') || errorLower.includes('connection')) {
           return 'Network error - please check your connection';
         }
         return error;
