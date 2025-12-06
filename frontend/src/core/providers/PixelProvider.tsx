@@ -343,9 +343,25 @@ export function PixelProvider({ children }: PixelProviderProps) {
     }
   }, [state.allPixelsLoaded, state.pixels.size, state.gridConfig]);
 
-  // REMOVED: Auto-load is now LAZY - pixels load on-demand when selected or viewed
-  // This prevents blocking the UI with 1M+ pixel loads
-  // Users can trigger manual refresh via Header "Sync" button if needed
+  // Auto-load pixels AFTER UI is ready (non-blocking, low priority)
+  // Uses requestIdleCallback for best performance
+  useEffect(() => {
+    if (!state.gridConfig || state.allPixelsLoaded || state.loadingPixels) return;
+
+    // Load pixels in background with low priority (doesn't block UI)
+    const loadInBackground = () => {
+      loadAllPixels();
+    };
+
+    // Use requestIdleCallback if available, otherwise setTimeout
+    if ('requestIdleCallback' in window) {
+      const id = window.requestIdleCallback(loadInBackground, { timeout: 2000 });
+      return () => window.cancelIdleCallback(id);
+    } else {
+      const timeout = setTimeout(loadInBackground, 100);
+      return () => clearTimeout(timeout);
+    }
+  }, [state.gridConfig, state.allPixelsLoaded, state.loadingPixels, loadAllPixels]);
 
   // Load pixels in a range (for viewport) - used when Mercury is unavailable
   const loadPixelsInRange = useCallback(
