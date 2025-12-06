@@ -34,7 +34,10 @@ export function PixelModal() {
   const [showImageUpload, setShowImageUpload] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<string | null>(null);
 
-  const { selectedPixel, selectedPixelData, selectedPixelPrice, loadingSelected } = pixelState;
+  const { selectedPixel, selectedPixelData, selectedPixelPrice, loadingSelected, gridConfig } = pixelState;
+
+  // Check if contract is paused
+  const isContractPaused = gridConfig?.paused ?? false;
 
   // Fetch wallet balance when modal opens and wallet is connected
   useEffect(() => {
@@ -487,23 +490,27 @@ export function PixelModal() {
                 onClick={handleBuy}
                 variant="primary"
                 fullWidth
-                disabled={isProcessing || !isCorrectNetwork || hasEnoughBalance !== true || loadingBalance}
+                disabled={isProcessing || !isCorrectNetwork || hasEnoughBalance !== true || loadingBalance || isContractPaused}
                 isLoading={isProcessing || loadingBalance}
                 title={
-                  !isCorrectNetwork
-                    ? `Switch to ${env.STELLAR_NETWORK} to buy`
-                    : hasEnoughBalance === false
-                      ? 'Insufficient balance'
-                      : hasEnoughBalance === null
-                        ? 'Checking balance...'
-                        : undefined
+                  isContractPaused
+                    ? 'Contract is paused - transactions temporarily disabled'
+                    : !isCorrectNetwork
+                      ? `Switch to ${env.STELLAR_NETWORK} to buy`
+                      : hasEnoughBalance === false
+                        ? 'Insufficient balance'
+                        : hasEnoughBalance === null
+                          ? 'Checking balance...'
+                          : undefined
                 }
               >
-                {loadingBalance
-                  ? 'Checking balance...'
-                  : isProcessing
-                    ? 'Processing...'
-                    : `Buy for ${selectedPixelPrice ? formatXLM(selectedPixelPrice.priceXLM) : '---'}`}
+                {isContractPaused
+                  ? 'Contract Paused'
+                  : loadingBalance
+                    ? 'Checking balance...'
+                    : isProcessing
+                      ? 'Processing...'
+                      : `Buy for ${selectedPixelPrice ? formatXLM(selectedPixelPrice.priceXLM) : '---'}`}
               </Button>
             ) : isOwner ? (
               <div className="space-y-4">
@@ -514,11 +521,17 @@ export function PixelModal() {
                   onClick={handleSetColor}
                   variant="primary"
                   fullWidth
-                  disabled={isProcessing || selectedColor === selectedPixelData?.color || !isCorrectNetwork}
+                  disabled={isProcessing || selectedColor === selectedPixelData?.color || !isCorrectNetwork || isContractPaused}
                   isLoading={isProcessing && !uploadProgress}
-                  title={!isCorrectNetwork ? `Switch to ${env.STELLAR_NETWORK} to update` : undefined}
+                  title={
+                    isContractPaused
+                      ? 'Contract is paused - transactions temporarily disabled'
+                      : !isCorrectNetwork
+                        ? `Switch to ${env.STELLAR_NETWORK} to update`
+                        : undefined
+                  }
                 >
-                  {isProcessing && !uploadProgress ? 'Processing...' : 'Update Color'}
+                  {isContractPaused ? 'Contract Paused' : isProcessing && !uploadProgress ? 'Processing...' : 'Update Color'}
                 </Button>
 
                 {/* Divider - using hardcoded colors */}
@@ -538,9 +551,15 @@ export function PixelModal() {
                   onClick={() => setShowImageUpload(true)}
                   variant="secondary"
                   fullWidth
-                  disabled={isProcessing || !isCorrectNetwork}
+                  disabled={isProcessing || !isCorrectNetwork || isContractPaused}
                   isLoading={isProcessing && !!uploadProgress}
-                  title={!isCorrectNetwork ? `Switch to ${env.STELLAR_NETWORK}` : undefined}
+                  title={
+                    isContractPaused
+                      ? 'Contract is paused - transactions temporarily disabled'
+                      : !isCorrectNetwork
+                        ? `Switch to ${env.STELLAR_NETWORK}`
+                        : undefined
+                  }
                   leftIcon={
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />

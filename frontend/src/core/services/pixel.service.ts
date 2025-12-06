@@ -691,18 +691,15 @@ class PixelServiceClass {
     priceXLM: number
   ): Promise<TransactionResult> {
     const priceStroops = xlmToStroops(priceXLM);
-    const config = await this.getGridConfig();
-    if (!config) {
-      return { success: false, error: 'Could not load grid config' };
-    }
-    const pixelId = y * config.width + x;
 
+    // Contract signature: list_for_sale(seller: Address, x: u32, y: u32, price: i128)
     return sorobanService.executeTransaction(
       CONTRACT_ID,
       'list_for_sale',
       [
         SorobanServiceClass.toAddress(ownerAddress),
-        SorobanServiceClass.toU32(pixelId),
+        SorobanServiceClass.toU32(x),
+        SorobanServiceClass.toU32(y),
         SorobanServiceClass.toI128(priceStroops),
       ],
       ownerAddress
@@ -713,18 +710,14 @@ class PixelServiceClass {
    * Cancel a marketplace listing
    */
   async cancelListing(ownerAddress: string, x: number, y: number): Promise<TransactionResult> {
-    const config = await this.getGridConfig();
-    if (!config) {
-      return { success: false, error: 'Could not load grid config' };
-    }
-    const pixelId = y * config.width + x;
-
+    // Contract signature: cancel_listing(seller: Address, x: u32, y: u32)
     return sorobanService.executeTransaction(
       CONTRACT_ID,
       'cancel_listing',
       [
         SorobanServiceClass.toAddress(ownerAddress),
-        SorobanServiceClass.toU32(pixelId),
+        SorobanServiceClass.toU32(x),
+        SorobanServiceClass.toU32(y),
       ],
       ownerAddress
     );
@@ -735,46 +728,45 @@ class PixelServiceClass {
    * Buyer pays the full price, 3% goes to treasury, 97% to seller
    */
   async buyListed(buyerAddress: string, x: number, y: number): Promise<TransactionResult> {
-    const config = await this.getGridConfig();
-    if (!config) {
-      return { success: false, error: 'Could not load grid config' };
-    }
-    const pixelId = y * config.width + x;
-
+    // Contract signature: buy_listed(buyer: Address, x: u32, y: u32)
     return sorobanService.executeTransaction(
       CONTRACT_ID,
       'buy_listed',
       [
         SorobanServiceClass.toAddress(buyerAddress),
-        SorobanServiceClass.toU32(pixelId),
+        SorobanServiceClass.toU32(x),
+        SorobanServiceClass.toU32(y),
       ],
       buyerAddress
     );
   }
 
   /**
-   * Get a marketplace listing for a pixel
+   * Get a marketplace listing price for a pixel
+   * Contract signature: get_listing_price(x: u32, y: u32) -> Option<i128>
    */
   async getListing(x: number, y: number): Promise<SaleListing | null> {
-    const config = await this.getGridConfig();
-    if (!config) return null;
-
-    const pixelId = y * config.width + x;
-
-    const result = await sorobanService.simulateCall<SorobanSaleListing | null>(
+    // Contract returns just the price, not a full struct
+    const result = await sorobanService.simulateCall<bigint | null>(
       CONTRACT_ID,
-      'get_listing',
-      [SorobanServiceClass.toU32(pixelId)]
+      'get_listing_price',
+      [SorobanServiceClass.toU32(x), SorobanServiceClass.toU32(y)]
     );
 
-    if (!result.success || !result.result) {
+    if (!result.success || result.result === null || result.result === undefined) {
       return null;
     }
 
-    const listing = mapSaleListing(pixelId, result.result);
-    listing.x = x;
-    listing.y = y;
-    return listing;
+    // Construct listing from price and coordinates
+    const priceStroops = BigInt(result.result);
+    return {
+      x,
+      y,
+      pixelId: y * 200 + x, // For display purposes only
+      seller: '', // Not available from get_listing_price
+      priceXLM: stroopsToXLM(priceStroops),
+      listedAt: new Date(), // Not available from contract
+    };
   }
 
   /**
