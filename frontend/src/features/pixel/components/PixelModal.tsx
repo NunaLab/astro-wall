@@ -1,36 +1,69 @@
 'use client';
 
 // =============================================================================
-// Pixel Modal - Buy and Edit Pixels
+// Pixel Modal - Buy and Edit Pixels with Image Upload
 // =============================================================================
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { usePixels } from '@/core/providers/PixelProvider';
 import { useWallet } from '@/core/providers/WalletProvider';
 import { useTransactions } from '@/core/providers/TransactionProvider';
 import { pixelService } from '@/core/services/pixel.service';
+import { horizonService, AccountBalance } from '@/core/services/horizon.service';
+import { imageProcessingService } from '@/core/services/image-processing.service';
 import { Modal } from '@/shared/components/ui/Modal';
 import { Button } from '@/shared/components/ui/Button';
 import { Spinner } from '@/shared/components/ui/Spinner';
 import { ColorPicker } from './ColorPicker';
+import { RentalSection } from './RentalSection';
+import { ImageUploadModal, type ImageUploadResult } from './ImageUploadModal';
 import { cn } from '@/shared/utils/cn';
 import { formatAddress, formatXLM, formatZone, colorToHex } from '@/shared/utils/format';
+import { env } from '@/core/config/env';
 import type { Pixel } from '@/core/contracts/types';
 
 export function PixelModal() {
-  const { state: pixelState, deselectPixel, updatePixel, refreshSelectedPixel } = usePixels();
-  const { state: walletState, connect, formatAddress: formatWalletAddress } = useWallet();
+  const { state: pixelState, deselectPixel, updatePixel, refreshSelectedPixel, syncPixelAfterTransaction } = usePixels();
+  const { state: walletState, connect, formatAddress: formatWalletAddress, isCorrectNetwork } = useWallet();
   const { startTransaction, updateStatus, completeTransaction } = useTransactions();
 
   const [selectedColor, setSelectedColor] = useState<number>(0xffffff);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [walletBalance, setWalletBalance] = useState<AccountBalance | null>(null);
+  const [loadingBalance, setLoadingBalance] = useState(false);
+  const [showImageUpload, setShowImageUpload] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<string | null>(null);
 
   const { selectedPixel, selectedPixelData, selectedPixelPrice, loadingSelected } = pixelState;
+
+  // Fetch wallet balance when modal opens and wallet is connected
+  useEffect(() => {
+    if (!walletState.address || !selectedPixel) {
+      setWalletBalance(null);
+      return;
+    }
+
+    const fetchBalance = async () => {
+      setLoadingBalance(true);
+      const balance = await horizonService.getAccountBalance(walletState.address!);
+      setWalletBalance(balance);
+      setLoadingBalance(false);
+    };
+
+    fetchBalance();
+  }, [walletState.address, selectedPixel]);
 
   const isOpen = selectedPixel !== null;
   const isOwner = selectedPixelData?.owner === walletState.address;
   const isAvailable = !selectedPixelData?.owner;
   const isConnected = walletState.status === 'connected';
+
+  // Calculate if user has sufficient balance (with buffer for fees)
+  const requiredXLM = selectedPixelPrice?.priceXLM ?? 0;
+  const requiredWithBuffer = requiredXLM + 0.5; // Buffer for tx fees
+  const hasEnoughBalance = walletBalance
+    ? parseFloat(walletBalance.xlmFormatted) >= requiredWithBuffer
+    : true; // Assume true if not loaded yet
 
   // Buy pixel handler
   const handleBuy = useCallback(async () => {
@@ -55,23 +88,29 @@ export function PixelModal() {
       completeTransaction(txId, result);
 
       if (result.success) {
-        // Update local state with new pixel
-        const newPixel: Pixel = {
-          x: selectedPixel.x,
-          y: selectedPixel.y,
-          color: 0xffffff,
-          owner: walletState.address,
-          lastModified: new Date(),
-          isMerged: false,
-          imageHash: null,
-          linkUrl: null,
-        };
-        updatePixel(newPixel);
+        // Sync pixel from blockchain to Redis and update local state
+        // This ensures the pixel is properly persisted and shown
+        const syncedPixel = await syncPixelAfterTransaction(selectedPixel.x, selectedPixel.y);
 
-        // Refresh from contract
+        if (!syncedPixel) {
+          // Fallback: update local state with expected values
+          const newPixel: Pixel = {
+            x: selectedPixel.x,
+            y: selectedPixel.y,
+            color: 0xffffff,
+            owner: walletState.address,
+            lastModified: new Date(),
+            isMerged: false,
+            imageHash: null,
+            linkUrl: null,
+          };
+          updatePixel(newPixel);
+        }
+
+        // Refresh selected pixel display
         setTimeout(() => {
           refreshSelectedPixel();
-        }, 1000);
+        }, 500);
       }
     } catch (error) {
       completeTransaction(txId, {
@@ -89,6 +128,7 @@ export function PixelModal() {
     completeTransaction,
     updatePixel,
     refreshSelectedPixel,
+    syncPixelAfterTransaction,
   ]);
 
   // Set color handler
@@ -115,12 +155,17 @@ export function PixelModal() {
       completeTransaction(txId, result);
 
       if (result.success) {
-        // Update local state
-        updatePixel({
-          ...selectedPixelData,
-          color: selectedColor,
-          lastModified: new Date(),
-        });
+        // Sync pixel from blockchain to Redis and update local state
+        const syncedPixel = await syncPixelAfterTransaction(selectedPixel.x, selectedPixel.y);
+
+        if (!syncedPixel) {
+          // Fallback: update local state with expected values
+          updatePixel({
+            ...selectedPixelData,
+            color: selectedColor,
+            lastModified: new Date(),
+          });
+        }
       }
     } catch (error) {
       completeTransaction(txId, {
@@ -139,7 +184,89 @@ export function PixelModal() {
     updateStatus,
     completeTransaction,
     updatePixel,
+    syncPixelAfterTransaction,
   ]);
+
+  // Handle image upload complete
+  const handleImageUploadComplete = useCallback(
+    async (result: ImageUploadResult) => {
+      if (!result.success || !result.imageHash || !result.pixels || !selectedPixel || !walletState.address) {
+        return;
+      }
+
+      setShowImageUpload(false);
+      setIsProcessing(true);
+
+      const txId = startTransaction(
+        'set_image',
+        `Uploading image to pixel (${selectedPixel.x}, ${selectedPixel.y})`,
+        { x: selectedPixel.x, y: selectedPixel.y, cid: result.ipfsCid }
+      );
+
+      try {
+        updateStatus(txId, 'signing');
+
+        // Calculate area from owned pixel (single pixel for now)
+        const ownedArea = imageProcessingService.calculateOwnedArea([selectedPixel]);
+
+        if (!ownedArea) {
+          throw new Error('Could not calculate owned area');
+        }
+
+        // Upload and apply image
+        const uploadResult = await pixelService.uploadAndApplyImage(
+          walletState.address,
+          ownedArea.minX,
+          ownedArea.minY,
+          ownedArea.width,
+          ownedArea.height,
+          result.imageHash,
+          '', // linkUrl - can be extended later
+          result.pixels,
+          (step, progress) => {
+            setUploadProgress(`${step} (${Math.round(progress)}%)`);
+          }
+        );
+
+        completeTransaction(txId, uploadResult);
+
+        if (uploadResult.success) {
+          // Update local pixel with new color from first pixel
+          if (result.pixels.length > 0) {
+            updatePixel({
+              ...selectedPixelData!,
+              color: result.pixels[0].color,
+              imageHash: result.ipfsCid || null,
+              lastModified: new Date(),
+            });
+          }
+
+          // Refresh from contract
+          setTimeout(() => {
+            refreshSelectedPixel();
+          }, 1000);
+        }
+      } catch (error) {
+        completeTransaction(txId, {
+          success: false,
+          error: error instanceof Error ? error.message : 'Image upload failed',
+        });
+      } finally {
+        setIsProcessing(false);
+        setUploadProgress(null);
+      }
+    },
+    [
+      selectedPixel,
+      selectedPixelData,
+      walletState.address,
+      startTransaction,
+      updateStatus,
+      completeTransaction,
+      updatePixel,
+      refreshSelectedPixel,
+    ]
+  );
 
   if (!isOpen) return null;
 
@@ -147,8 +274,8 @@ export function PixelModal() {
     <Modal isOpen={isOpen} onClose={deselectPixel}>
       <div className="w-full max-w-md">
         {/* Header */}
-        <Modal.Header>
-          <Modal.Title>
+        <Modal.Header className="mb-4 sm:mb-6">
+          <Modal.Title className="text-lg sm:text-xl">
             Pixel ({selectedPixel.x}, {selectedPixel.y})
           </Modal.Title>
           {selectedPixelPrice && (
@@ -165,14 +292,14 @@ export function PixelModal() {
           </div>
         ) : (
           <Modal.Body>
-            {/* Pixel Preview */}
-            <div className="flex justify-center mb-6">
+            {/* Pixel Preview - using hardcoded colors */}
+            <div className="flex justify-center mb-4 sm:mb-6">
               <div
                 className={cn(
-                  'w-32 h-32',
-                  'border-2 border-[var(--color-border)]',
-                  'rounded-[var(--radius-md)]',
-                  'shadow-[var(--shadow-md)]'
+                  'w-24 h-24 sm:w-32 sm:h-32', // Smaller on mobile
+                  'border-2 border-[#262626]',   // Hardcoded border
+                  'rounded-lg',
+                  'shadow-lg'
                 )}
                 style={{
                   backgroundColor: selectedPixelData
@@ -182,17 +309,17 @@ export function PixelModal() {
               />
             </div>
 
-            {/* Pixel Info */}
-            <dl className="space-y-3 mb-6">
+            {/* Pixel Info - using hardcoded colors */}
+            <dl className="space-y-2 sm:space-y-3 mb-4 sm:mb-6">
               <InfoRow
                 label="Status"
                 value={
                   isAvailable ? (
-                    <span className="text-[var(--color-success)]">Available</span>
+                    <span className="text-[#22C55E]">Available</span>
                   ) : isOwner ? (
-                    <span className="text-[var(--color-accent)]">Owned by you</span>
+                    <span className="text-[#5865F2]">Owned by you</span>
                   ) : (
-                    <span className="text-[var(--color-text-secondary)]">Owned</span>
+                    <span className="text-[#A8A8A8]">Owned</span>
                   )
                 }
               />
@@ -219,16 +346,31 @@ export function PixelModal() {
                 />
               )}
 
+              {/* Wallet Balance - only show when connected and pixel is available */}
+              {isConnected && isAvailable && walletBalance && (
+                <InfoRow
+                  label="Your Balance"
+                  value={
+                    <span className={cn(
+                      "font-mono text-sm",
+                      !hasEnoughBalance && "text-[#EF4444]"  // Hardcoded error color
+                    )}>
+                      {walletBalance.xlmFormatted} XLM
+                    </span>
+                  }
+                />
+              )}
+
               {selectedPixelData?.color !== undefined && (
                 <InfoRow
                   label="Current Color"
                   value={
                     <div className="flex items-center gap-2">
                       <div
-                        className="w-4 h-4 rounded border border-[var(--color-border)]"
+                        className="w-4 h-4 rounded border border-[#262626]"
                         style={{ backgroundColor: colorToHex(selectedPixelData.color) }}
                       />
-                      <span className="font-mono text-xs uppercase">
+                      <span className="font-mono text-xs uppercase text-[#FAFAFA]">
                         {colorToHex(selectedPixelData.color)}
                       </span>
                     </div>
@@ -237,10 +379,35 @@ export function PixelModal() {
               )}
             </dl>
 
-            {/* Actions */}
+            {/* Network Warning - using hardcoded colors */}
+            {isConnected && !isCorrectNetwork && (
+              <div className="mb-4 p-3 rounded-lg bg-[#EAB308]/10 border border-[#EAB308]/30">
+                <p className="text-sm text-[#EAB308] font-medium">
+                  Wrong Network
+                </p>
+                <p className="text-xs text-[#A8A8A8] mt-1">
+                  Please switch to {env.STELLAR_NETWORK} in your Freighter wallet to interact with this pixel.
+                </p>
+              </div>
+            )}
+
+            {/* Insufficient Balance Warning - using hardcoded colors */}
+            {isConnected && isAvailable && walletBalance && !hasEnoughBalance && (
+              <div className="mb-4 p-3 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/30">
+                <p className="text-sm text-[#EF4444] font-medium">
+                  Insufficient Balance
+                </p>
+                <p className="text-xs text-[#A8A8A8] mt-1">
+                  You need at least {requiredWithBuffer.toFixed(2)} XLM to buy this pixel (including fees).
+                  Current balance: {walletBalance.xlmFormatted} XLM
+                </p>
+              </div>
+            )}
+
+            {/* Actions - using hardcoded colors */}
             {!isConnected ? (
               <div className="text-center space-y-4">
-                <p className="text-sm text-[var(--color-text-muted)]">
+                <p className="text-sm text-[#888888]">
                   Connect your wallet to interact with this pixel
                 </p>
                 <Button onClick={connect} variant="primary" fullWidth>
@@ -252,54 +419,116 @@ export function PixelModal() {
                 onClick={handleBuy}
                 variant="primary"
                 fullWidth
-                disabled={isProcessing}
-                isLoading={isProcessing}
+                disabled={isProcessing || !isCorrectNetwork || !hasEnoughBalance || loadingBalance}
+                isLoading={isProcessing || loadingBalance}
+                title={
+                  !isCorrectNetwork
+                    ? `Switch to ${env.STELLAR_NETWORK} to buy`
+                    : !hasEnoughBalance
+                      ? 'Insufficient balance'
+                      : undefined
+                }
               >
-                {isProcessing
-                  ? 'Processing...'
-                  : `Buy for ${selectedPixelPrice ? formatXLM(selectedPixelPrice.priceXLM) : '---'}`}
+                {loadingBalance
+                  ? 'Checking balance...'
+                  : isProcessing
+                    ? 'Processing...'
+                    : `Buy for ${selectedPixelPrice ? formatXLM(selectedPixelPrice.priceXLM) : '---'}`}
               </Button>
             ) : isOwner ? (
               <div className="space-y-4">
+                {/* Color Picker Section */}
                 <ColorPicker value={selectedColor} onChange={setSelectedColor} />
 
                 <Button
                   onClick={handleSetColor}
                   variant="primary"
                   fullWidth
-                  disabled={isProcessing || selectedColor === selectedPixelData?.color}
-                  isLoading={isProcessing}
+                  disabled={isProcessing || selectedColor === selectedPixelData?.color || !isCorrectNetwork}
+                  isLoading={isProcessing && !uploadProgress}
+                  title={!isCorrectNetwork ? `Switch to ${env.STELLAR_NETWORK} to update` : undefined}
                 >
-                  {isProcessing ? 'Processing...' : 'Update Color'}
+                  {isProcessing && !uploadProgress ? 'Processing...' : 'Update Color'}
                 </Button>
 
-                <p className="text-center text-xs text-[var(--color-text-muted)]">
+                {/* Divider - using hardcoded colors */}
+                <div className="relative">
+                  <div className="absolute inset-0 flex items-center">
+                    <div className="w-full border-t border-[#262626]" />
+                  </div>
+                  <div className="relative flex justify-center text-xs">
+                    <span className="px-2 bg-[#141414] text-[#888888]">
+                      or
+                    </span>
+                  </div>
+                </div>
+
+                {/* Image Upload Button */}
+                <Button
+                  onClick={() => setShowImageUpload(true)}
+                  variant="secondary"
+                  fullWidth
+                  disabled={isProcessing || !isCorrectNetwork}
+                  isLoading={isProcessing && !!uploadProgress}
+                  title={!isCorrectNetwork ? `Switch to ${env.STELLAR_NETWORK}` : undefined}
+                  leftIcon={
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                    </svg>
+                  }
+                >
+                  {uploadProgress || 'Upload Image'}
+                </Button>
+
+                <p className="text-center text-xs text-[#888888]">
                   Update fee: 0.1 XLM (burned)
                 </p>
               </div>
             ) : (
               <div className="text-center">
-                <p className="text-sm text-[var(--color-text-muted)]">
+                <p className="text-sm text-[#888888]">
                   This pixel belongs to another user
                 </p>
-                <p className="mt-2 text-xs text-[var(--color-text-muted)]">
+                <p className="mt-2 text-xs text-[#888888]">
                   Owner: {formatWalletAddress(selectedPixelData?.owner || null)}
                 </p>
               </div>
             )}
+
+            {/* Rental Section - Only show if pixel has owner */}
+            {selectedPixelData?.owner && (
+              <RentalSection
+                x={selectedPixel.x}
+                y={selectedPixel.y}
+                isOwner={isOwner}
+                isConnected={isConnected}
+                walletAddress={walletState.address}
+                onRefresh={refreshSelectedPixel}
+              />
+            )}
           </Modal.Body>
         )}
       </div>
+
+      {/* Image Upload Modal */}
+      {selectedPixel && (
+        <ImageUploadModal
+          isOpen={showImageUpload}
+          onClose={() => setShowImageUpload(false)}
+          ownedPixels={[selectedPixel]}
+          onUploadComplete={handleImageUploadComplete}
+        />
+      )}
     </Modal>
   );
 }
 
-// Info row subcomponent
+// Info row subcomponent - using hardcoded colors
 function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="flex justify-between items-center">
-      <dt className="text-sm text-[var(--color-text-muted)]">{label}</dt>
-      <dd className="text-sm text-[var(--color-text-primary)]">{value}</dd>
+      <dt className="text-sm text-[#888888]">{label}</dt>
+      <dd className="text-sm text-[#FAFAFA]">{value}</dd>
     </div>
   );
 }

@@ -99,13 +99,15 @@ export function Modal({
 
   if (!isOpen) return null;
 
+  // Using HARDCODED colors to guarantee visibility (CSS variables may not load properly)
   const modalContent = (
     <div
       className={cn(
         'fixed inset-0',
-        'z-[var(--z-modal-backdrop)]',
-        'flex items-center justify-center',
-        'p-4'
+        'z-50',
+        // Desktop: center modal, Mobile: align to bottom
+        'flex items-end sm:items-center justify-center',
+        'sm:p-4'
       )}
       onClick={handleBackdropClick}
       aria-modal="true"
@@ -121,38 +123,48 @@ export function Modal({
         )}
       />
 
-      {/* Modal Content */}
+      {/* Modal Content - Bottom sheet on mobile, centered modal on desktop */}
       <div
         ref={modalRef}
         className={cn(
           'relative',
-          'z-[var(--z-modal)]',
-          'w-full max-w-md',
-          'max-h-[90vh]',
+          'z-[60]',
+          'w-full sm:max-w-md',
+          'max-h-[85vh] sm:max-h-[90vh]',
           'overflow-auto',
-          'bg-[var(--color-surface)]',
-          'border border-[var(--color-border)]',
-          'rounded-[var(--radius-xl)]',
-          'shadow-[var(--shadow-2xl)]',
-          'p-6',
-          'animate-in zoom-in-95 fade-in duration-200',
+          'bg-[#141414]',           // Hardcoded surface color
+          'border border-[#262626]', // Hardcoded border color
+          // Mobile: round top corners only, Desktop: all corners rounded
+          'rounded-t-2xl sm:rounded-xl',
+          'shadow-2xl',
+          'p-5 sm:p-6',
+          // Mobile: slide up animation, Desktop: zoom in
+          'animate-in sm:zoom-in-95 fade-in duration-200',
+          'slide-in-from-bottom-4 sm:slide-in-from-bottom-0',
           className
         )}
       >
+        {/* Drag handle for mobile bottom sheet */}
+        <div className="sm:hidden flex justify-center mb-3">
+          <div className="w-10 h-1 rounded-full bg-[#262626]" />
+        </div>
+
         {showCloseButton && (
           <button
             onClick={onClose}
             className={cn(
               'absolute top-4 right-4',
-              'p-1',
-              'text-[var(--color-text-muted)]',
-              'hover:text-[var(--color-text-primary)]',
+              'p-2 sm:p-1', // Larger touch target on mobile
+              'min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0',
+              'flex items-center justify-center',
+              'text-[#888888]',           // Hardcoded muted text
+              'hover:text-[#FAFAFA]',      // Hardcoded primary text
               'transition-colors',
-              'rounded-[var(--radius-md)]',
-              'hover:bg-[var(--color-surface-elevated)]',
+              'rounded-lg',
+              'hover:bg-[#1C1C1C]',        // Hardcoded elevated surface
               'focus:outline-none',
               'focus-visible:ring-2',
-              'focus-visible:ring-[var(--color-border-focus)]'
+              'focus-visible:ring-[#5865F2]' // Hardcoded accent
             )}
             aria-label="Close modal"
           >
@@ -207,7 +219,7 @@ Modal.Title = function ModalTitle({
     <h2
       className={cn(
         'text-xl font-semibold',
-        'text-[var(--color-text-primary)]',
+        'text-[#FAFAFA]',  // Hardcoded primary text
         className
       )}
     >
@@ -227,7 +239,7 @@ Modal.Description = function ModalDescription({
     <p
       className={cn(
         'mt-1 text-sm',
-        'text-[var(--color-text-muted)]',
+        'text-[#888888]',  // Hardcoded muted text
         className
       )}
     >

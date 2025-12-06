@@ -1,7 +1,9 @@
 'use client';
 
 // =============================================================================
-// Wallet Provider - Global wallet state management
+// Wallet Provider - Multi-wallet support via Stellar Wallet Kit
+// Uses CUSTOM modal for full styling control (not library's Shadow DOM modal)
+// Supports: Freighter, xBull, Albedo, Lobstr, Hana, and more
 // =============================================================================
 
 import React, {
@@ -11,27 +13,32 @@ import React, {
   useCallback,
   useEffect,
   ReactNode,
+  useRef,
+  useState,
 } from 'react';
-import {
-  isConnected,
-  isAllowed,
-  requestAccess,
-  getAddress,
-  getNetwork,
-} from '@stellar/freighter-api';
+import { getWalletKit, type ISupportedWallet } from '../config/wallet-kit';
 import { env } from '../config/env';
 import type { WalletState, WalletStatus } from '../contracts/types';
+import { WalletModal } from '@/features/wallet';
+
+// =============================================================================
+// Extended State
+// =============================================================================
+
+interface ExtendedWalletState extends Omit<WalletState, 'freighterInstalled'> {
+  selectedWallet: ISupportedWallet | null;
+  availableWallets: ISupportedWallet[];
+  walletKitReady: boolean;
+}
 
 // =============================================================================
 // Actions
 // =============================================================================
 
 type WalletAction =
-  | { type: 'CHECK_FREIGHTER_START' }
-  | { type: 'FREIGHTER_NOT_INSTALLED' }
-  | { type: 'FREIGHTER_INSTALLED' }
+  | { type: 'KIT_READY'; wallets: ISupportedWallet[] }
   | { type: 'CONNECT_START' }
-  | { type: 'CONNECT_SUCCESS'; address: string; network: 'testnet' | 'mainnet' }
+  | { type: 'CONNECT_SUCCESS'; address: string; network: 'testnet' | 'mainnet'; wallet: ISupportedWallet }
   | { type: 'CONNECT_ERROR'; error: string }
   | { type: 'DISCONNECT' }
   | { type: 'NETWORK_CHANGED'; network: 'testnet' | 'mainnet' }
@@ -41,28 +48,24 @@ type WalletAction =
 // Reducer
 // =============================================================================
 
-const initialState: WalletState = {
+const initialState: ExtendedWalletState = {
   status: 'disconnected',
   address: null,
   network: null,
-  freighterInstalled: null,
   error: null,
+  selectedWallet: null,
+  availableWallets: [],
+  walletKitReady: false,
 };
 
-function walletReducer(state: WalletState, action: WalletAction): WalletState {
+function walletReducer(state: ExtendedWalletState, action: WalletAction): ExtendedWalletState {
   switch (action.type) {
-    case 'CHECK_FREIGHTER_START':
-      return { ...state, freighterInstalled: null };
-
-    case 'FREIGHTER_NOT_INSTALLED':
+    case 'KIT_READY':
       return {
         ...state,
-        freighterInstalled: false,
-        status: 'disconnected',
+        walletKitReady: true,
+        availableWallets: action.wallets,
       };
-
-    case 'FREIGHTER_INSTALLED':
-      return { ...state, freighterInstalled: true };
 
     case 'CONNECT_START':
       return {
@@ -77,6 +80,7 @@ function walletReducer(state: WalletState, action: WalletAction): WalletState {
         status: 'connected',
         address: action.address,
         network: action.network,
+        selectedWallet: action.wallet,
         error: null,
       };
 
@@ -90,7 +94,8 @@ function walletReducer(state: WalletState, action: WalletAction): WalletState {
     case 'DISCONNECT':
       return {
         ...initialState,
-        freighterInstalled: state.freighterInstalled,
+        walletKitReady: state.walletKitReady,
+        availableWallets: state.availableWallets,
       };
 
     case 'NETWORK_CHANGED':
@@ -116,13 +121,14 @@ function walletReducer(state: WalletState, action: WalletAction): WalletState {
 // =============================================================================
 
 interface WalletContextValue {
-  state: WalletState;
+  state: WalletState & { selectedWallet: ISupportedWallet | null };
   connect: () => Promise<boolean>;
   disconnect: () => void;
   refreshWallet: () => Promise<void>;
   formatAddress: (address: string | null) => string;
   isCorrectNetwork: boolean;
   clearError: () => void;
+  signTransaction: (xdr: string) => Promise<string>;
 }
 
 const WalletContext = createContext<WalletContextValue | null>(null);
@@ -137,126 +143,130 @@ interface WalletProviderProps {
 
 export function WalletProvider({ children }: WalletProviderProps) {
   const [state, dispatch] = useReducer(walletReducer, initialState);
+  const kitRef = useRef<ReturnType<typeof getWalletKit> | null>(null);
 
-  // Check if Freighter is installed and auto-connect if allowed
+  // Custom modal state - we control the UI, not the library
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isConnecting, setIsConnecting] = useState(false);
+
+  // Initialize wallet kit (client-only)
   useEffect(() => {
-    const checkFreighter = async () => {
-      dispatch({ type: 'CHECK_FREIGHTER_START' });
-
-      try {
-        const connectedResult = await isConnected();
-
-        if (!connectedResult.isConnected) {
-          dispatch({ type: 'FREIGHTER_NOT_INSTALLED' });
-          return;
-        }
-
-        dispatch({ type: 'FREIGHTER_INSTALLED' });
-
-        // Check if already allowed (auto-reconnect)
-        const allowedResult = await isAllowed();
-
-        if (allowedResult.isAllowed) {
-          // Get current address and network
-          const addressResult = await getAddress();
-          const networkResult = await getNetwork();
-
-          if (addressResult.address) {
-            const network = networkResult.network === 'PUBLIC' ? 'mainnet' : 'testnet';
-            dispatch({
-              type: 'CONNECT_SUCCESS',
-              address: addressResult.address,
-              network,
-            });
-          }
-        }
-      } catch (error) {
-        console.error('Freighter check failed:', error);
-        dispatch({ type: 'FREIGHTER_NOT_INSTALLED' });
+    const initKit = async () => {
+      // Initialize kit only on client
+      if (!kitRef.current) {
+        kitRef.current = getWalletKit();
       }
+      const kit = kitRef.current;
+
+      // Get available wallets
+      const wallets = await kit.getSupportedWallets();
+      dispatch({ type: 'KIT_READY', wallets });
     };
 
-    checkFreighter();
+    initKit();
   }, []);
 
-  // Connect wallet
+  // Connect wallet - opens OUR custom modal (not library's Shadow DOM modal)
   const connect = useCallback(async (): Promise<boolean> => {
+    // Just open the modal - actual connection happens in handleSelectWallet
+    setIsModalOpen(true);
+    return true;
+  }, []);
+
+  // Handle wallet selection from our custom modal
+  const handleSelectWallet = useCallback(async (wallet: ISupportedWallet): Promise<void> => {
+    setIsConnecting(true);
     dispatch({ type: 'CONNECT_START' });
 
     try {
-      // Check Freighter installation
-      const connectedResult = await isConnected();
+      // Ensure kit is initialized
+      if (!kitRef.current) {
+        kitRef.current = getWalletKit();
+      }
+      const kit = kitRef.current;
 
-      if (!connectedResult.isConnected) {
-        dispatch({ type: 'CONNECT_ERROR', error: 'Freighter wallet is not installed' });
-        return false;
+      // Set the selected wallet in the kit
+      kit.setWallet(wallet.id);
+
+      // Get address from the wallet
+      const { address } = await kit.getAddress();
+
+      if (!address) {
+        throw new Error('Could not get wallet address');
       }
 
-      // Request access
-      const accessResult = await requestAccess();
-
-      if (accessResult.error) {
-        dispatch({ type: 'CONNECT_ERROR', error: accessResult.error });
-        return false;
-      }
-
-      // Get address
-      const addressResult = await getAddress();
-
-      if (!addressResult.address) {
-        dispatch({ type: 'CONNECT_ERROR', error: 'Could not get wallet address' });
-        return false;
-      }
-
-      // Get network
-      const networkResult = await getNetwork();
-      const network = networkResult.network === 'PUBLIC' ? 'mainnet' : 'testnet';
+      // Determine network (kit uses network from config)
+      const network = env.STELLAR_NETWORK as 'testnet' | 'mainnet';
 
       dispatch({
         type: 'CONNECT_SUCCESS',
-        address: addressResult.address,
+        address,
         network,
+        wallet,
       });
 
-      return true;
+      setIsModalOpen(false);
     } catch (error) {
-      console.error('Connect error:', error);
+      console.error('Wallet connection error:', error);
       dispatch({
         type: 'CONNECT_ERROR',
         error: error instanceof Error ? error.message : 'Failed to connect wallet',
       });
-      return false;
+      throw error; // Re-throw so WalletModal can handle it
+    } finally {
+      setIsConnecting(false);
     }
   }, []);
 
-  // Disconnect wallet (local only - Freighter doesn't have logout)
+  // Disconnect wallet
   const disconnect = useCallback(() => {
     dispatch({ type: 'DISCONNECT' });
   }, []);
 
   // Refresh wallet state
   const refreshWallet = useCallback(async () => {
-    if (state.status !== 'connected') return;
+    if (state.status !== 'connected' || !state.selectedWallet || !kitRef.current) return;
 
     try {
-      const addressResult = await getAddress();
-      const networkResult = await getNetwork();
+      const kit = kitRef.current;
+      const { address } = await kit.getAddress();
 
-      if (addressResult.address) {
-        const network = networkResult.network === 'PUBLIC' ? 'mainnet' : 'testnet';
-
-        if (addressResult.address !== state.address || network !== state.network) {
-          dispatch({
-            type: 'CONNECT_SUCCESS',
-            address: addressResult.address,
-            network,
-          });
-        }
+      if (address && address !== state.address) {
+        dispatch({
+          type: 'CONNECT_SUCCESS',
+          address,
+          network: state.network || 'testnet',
+          wallet: state.selectedWallet,
+        });
       }
     } catch (error) {
       console.error('Refresh wallet failed:', error);
     }
-  }, [state.status, state.address, state.network]);
+  }, [state.status, state.address, state.network, state.selectedWallet]);
+
+  // Sign transaction
+  const signTransaction = useCallback(async (xdr: string): Promise<string> => {
+    if (!state.address) {
+      throw new Error('Wallet not connected');
+    }
+
+    if (!kitRef.current) {
+      kitRef.current = getWalletKit();
+    }
+    const kit = kitRef.current;
+
+    const networkPassphrase =
+      env.STELLAR_NETWORK === 'mainnet'
+        ? 'Public Global Stellar Network ; September 2015'
+        : 'Test SDF Network ; September 2015';
+
+    const { signedTxXdr } = await kit.signTransaction(xdr, {
+      networkPassphrase,
+      address: state.address,
+    });
+
+    return signedTxXdr;
+  }, [state.address]);
 
   // Format address for display
   const formatAddress = useCallback((address: string | null): string => {
@@ -273,17 +283,41 @@ export function WalletProvider({ children }: WalletProviderProps) {
   // Check if connected to correct network
   const isCorrectNetwork = state.network === env.STELLAR_NETWORK;
 
+  // Create legacy-compatible state for existing components
+  const legacyState: WalletState & { selectedWallet: ISupportedWallet | null } = {
+    status: state.status as WalletStatus,
+    address: state.address,
+    network: state.network,
+    freighterInstalled: state.walletKitReady, // Maps to kit ready
+    error: state.error,
+    selectedWallet: state.selectedWallet,
+  };
+
   const value: WalletContextValue = {
-    state,
+    state: legacyState,
     connect,
     disconnect,
     refreshWallet,
     formatAddress,
     isCorrectNetwork,
     clearError,
+    signTransaction,
   };
 
-  return <WalletContext.Provider value={value}>{children}</WalletContext.Provider>;
+  return (
+    <WalletContext.Provider value={value}>
+      {children}
+
+      {/* Custom Wallet Modal - we control the styling, not the library */}
+      <WalletModal
+        isOpen={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        wallets={state.availableWallets}
+        onSelectWallet={handleSelectWallet}
+        isConnecting={isConnecting}
+      />
+    </WalletContext.Provider>
+  );
 }
 
 // =============================================================================

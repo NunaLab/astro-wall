@@ -2,7 +2,7 @@
 // Pixel Service - Operations for PixelGridCore contract
 // =============================================================================
 
-import { sorobanService, SorobanServiceClass, TransactionResult, SimulationResult } from './soroban.service';
+import { sorobanService, SorobanServiceClass, TransactionResult } from './soroban.service';
 import { env } from '../config/env';
 import {
   STROOPS_PER_XLM,
@@ -19,7 +19,10 @@ import type {
   PriceZone,
   SorobanPixel,
   SorobanGridConfig,
+  SorobanSaleListing,
+  SaleListing,
 } from '../contracts/types';
+import { PROTOCOL_FEE_BPS, BPS_DIVISOR } from '../contracts/types';
 
 const CONTRACT_ID = env.PIXEL_GRID_CORE_CONTRACT_ID;
 
@@ -62,9 +65,42 @@ const mapGridConfig = (raw: SorobanGridConfig): GridConfig => {
     basePriceXLM: stroopsToXLM(raw.base_price),
     updateFeeXLM: stroopsToXLM(raw.update_fee),
     admin: raw.admin,
+    treasury: raw.treasury,
+    nativeToken: raw.native_token,
     rentalContract: raw.rental_contract,
     paused: raw.paused,
+    totalFeesXLM: stroopsToXLM(raw.total_fees_collected),
+    totalVolumeXLM: stroopsToXLM(raw.total_sales_volume),
   };
+};
+
+const mapSaleListing = (pixelId: number, raw: SorobanSaleListing): SaleListing => {
+  // Calculate x,y from pixel ID (assuming width is known or we use a simple formula)
+  // pixelId = y * width + x (typical convention)
+  // For now, we'll need width from config - this might need adjustment
+  return {
+    pixelId,
+    x: 0, // Will be set by caller
+    y: 0, // Will be set by caller
+    seller: raw.seller,
+    priceXLM: stroopsToXLM(raw.price),
+    listedAt: new Date(Number(raw.listed_at) * 1000),
+  };
+};
+
+/**
+ * Calculate protocol fee (3%) on a transaction
+ */
+const calculateProtocolFee = (amountStroops: bigint): bigint => {
+  return (amountStroops * BigInt(PROTOCOL_FEE_BPS)) / BigInt(BPS_DIVISOR);
+};
+
+/**
+ * Calculate seller amount after fee (97%)
+ */
+const calculateSellerAmount = (amountStroops: bigint): bigint => {
+  const fee = calculateProtocolFee(amountStroops);
+  return amountStroops - fee;
 };
 
 const calculateZone = (x: number, y: number, width: number, height: number): PriceZone => {
@@ -94,23 +130,68 @@ class PixelServiceClass {
 
   /**
    * Get grid configuration (cached)
+   * Falls back to env variables if RPC call fails or times out
    */
   async getGridConfig(forceRefresh = false): Promise<GridConfig | null> {
     if (this.gridConfigCache && !forceRefresh) {
       return this.gridConfigCache;
     }
 
-    const result = await sorobanService.simulateCall<SorobanGridConfig>(
-      CONTRACT_ID,
-      'get_grid_config'
-    );
+    console.log('[PixelService] Fetching grid config from contract...');
+    console.log('[PixelService] Contract ID:', CONTRACT_ID);
 
-    if (!result.success || !result.result) {
-      console.error('Failed to get grid config:', result.error);
-      return null;
+    // Helper function to create fallback config
+    const createFallbackConfig = (): GridConfig => {
+      console.log('[PixelService] Using fallback grid config from env vars');
+      console.log('[PixelService] GRID_WIDTH:', env.GRID_WIDTH, 'GRID_HEIGHT:', env.GRID_HEIGHT);
+      return {
+        width: env.GRID_WIDTH || 200,
+        height: env.GRID_HEIGHT || 200,
+        basePriceXLM: 0.5,
+        updateFeeXLM: 0.05,
+        admin: '',
+        treasury: '',
+        nativeToken: '',
+        rentalContract: env.PIXEL_GRID_RENTAL_CONTRACT_ID || '',
+        paused: false,
+        totalFeesXLM: 0,
+        totalVolumeXLM: 0,
+      };
+    };
+
+    // If no contract ID, immediately use fallback
+    if (!CONTRACT_ID) {
+      console.warn('[PixelService] No contract ID configured, using fallback');
+      this.gridConfigCache = createFallbackConfig();
+      return this.gridConfigCache;
     }
 
-    this.gridConfigCache = mapGridConfig(result.result);
+    try {
+      // Add timeout to prevent hanging - 5 seconds max
+      const timeoutPromise = new Promise<null>((_, reject) => {
+        setTimeout(() => reject(new Error('RPC timeout after 5s')), 5000);
+      });
+
+      const rpcPromise = sorobanService.simulateCall<SorobanGridConfig>(
+        CONTRACT_ID,
+        'get_grid_config'
+      );
+
+      const result = await Promise.race([rpcPromise, timeoutPromise]);
+
+      if (result && result.success && result.result) {
+        console.log('[PixelService] Grid config from contract:', result.result);
+        this.gridConfigCache = mapGridConfig(result.result);
+        return this.gridConfigCache;
+      }
+
+      console.warn('[PixelService] RPC call failed:', result?.error || 'Unknown error');
+    } catch (error) {
+      console.error('[PixelService] Exception during RPC call:', error);
+    }
+
+    // Fallback to environment variables
+    this.gridConfigCache = createFallbackConfig();
     return this.gridConfigCache;
   }
 
@@ -125,11 +206,25 @@ class PixelServiceClass {
     );
 
     if (!result.success) {
-      console.error(`Failed to get pixel (${x}, ${y}):`, result.error);
+      // Only log errors for actual failures, not "pixel not found"
+      if (result.error && !result.error.includes('not found')) {
+        console.error(`[Pixel] RPC error at (${x}, ${y}):`, result.error);
+      }
       return null;
     }
 
-    return mapSorobanPixel(x, y, result.result ?? null);
+    const pixel = mapSorobanPixel(x, y, result.result ?? null);
+
+    // Debug: Log when we get a purchased pixel
+    if (pixel && pixel.owner) {
+      console.debug(`[Pixel] Contract returned pixel at (${x},${y}):`, {
+        color: `0x${pixel.color.toString(16)}`,
+        owner: pixel.owner.slice(0, 12) + '...',
+        lastModified: pixel.lastModified,
+      });
+    }
+
+    return pixel;
   }
 
   /**
@@ -312,9 +407,10 @@ class PixelServiceClass {
 
   /**
    * Load multiple pixels in a range (for canvas rendering)
-   * OPTIMIZATION: Only loads pixels when the viewport is small enough
-   * to avoid overwhelming RPC with thousands of requests.
-   * Returns empty map for large viewports - canvas will use default colors.
+   * SMART LOADING: Uses different strategies based on viewport size
+   * - Small viewports (<= 500 px): Load all pixels in parallel
+   * - Medium viewports (501-2500 px): Load in batches with delay
+   * - Large viewports (> 2500 px): Skip loading, show default colors
    */
   async getPixelsInRange(
     startX: number,
@@ -329,32 +425,92 @@ class PixelServiceClass {
     const viewportHeight = endY - startY + 1;
     const totalPixels = viewportWidth * viewportHeight;
 
-    // Only load if viewport is small enough (e.g., zoomed in)
-    // This prevents making thousands of RPC calls at low zoom
-    const MAX_PIXELS_TO_LOAD = 100;
-    if (totalPixels > MAX_PIXELS_TO_LOAD) {
-      // Return empty map - canvas will render default colors
+    // Strategy thresholds - Progressive loading for scalability
+    const SMALL_VIEWPORT_LIMIT = 2000;     // Load all immediately
+    const MEDIUM_VIEWPORT_LIMIT = 10000;   // Load in batches
+    const LARGE_VIEWPORT_LIMIT = 50000;    // Load in larger batches with more delay
+    const BATCH_SIZE = 100;                // Pixels per batch for medium viewport
+    const LARGE_BATCH_SIZE = 200;          // Larger batches for large viewport
+    const BATCH_DELAY_MS = 30;             // Delay between batches
+    const LARGE_BATCH_DELAY_MS = 50;       // Longer delay for large viewports
+
+    // Large viewport: Still load but with larger batches and more delay
+    // This prevents "pixels disappearing" when zoomed out
+    if (totalPixels > LARGE_VIEWPORT_LIMIT) {
+      console.log(`Very large viewport (${totalPixels} pixels). Loading in large batches...`);
+      // Use large batched loading strategy below
+    } else if (totalPixels > MEDIUM_VIEWPORT_LIMIT) {
+      console.log(`Large viewport (${totalPixels} pixels). Loading in batches...`);
+      // Falls through to batched loading below
+    }
+
+    // Small viewport: Load all in parallel (fast)
+    if (totalPixels <= SMALL_VIEWPORT_LIMIT) {
+      const promises: Promise<void>[] = [];
+
+      for (let y = startY; y <= endY; y++) {
+        for (let x = startX; x <= endX; x++) {
+          promises.push(
+            this.getPixel(x, y).then((pixel) => {
+              // Cache ALL pixels that exist (have been purchased)
+              // The contract returns null for unpurchased pixels
+              if (pixel) {
+                pixels.set(`${x},${y}`, pixel);
+                // Debug log for purchased pixels
+                if (pixel.owner) {
+                  console.debug(`[Pixel] Loaded owned pixel at (${x},${y}) owner=${pixel.owner.slice(0,8)}...`);
+                }
+              }
+            })
+          );
+        }
+      }
+
+      await Promise.all(promises);
+      console.log(`[Pixel] Loaded ${pixels.size} purchased pixels in small viewport`);
       return pixels;
     }
 
-    const promises: Promise<void>[] = [];
-
+    // Medium and Large viewport: Load in batches to avoid rate limiting
+    const allCoords: Array<{ x: number; y: number }> = [];
     for (let y = startY; y <= endY; y++) {
       for (let x = startX; x <= endX; x++) {
-        promises.push(
-          this.getPixel(x, y).then((pixel) => {
-            if (pixel && pixel.owner) {
-              // Only cache pixels that have been purchased
-              pixels.set(`${x},${y}`, pixel);
-            }
-          })
-        );
+        allCoords.push({ x, y });
       }
     }
 
-    // Execute all requests in parallel (small viewport)
-    await Promise.all(promises);
+    // Choose batch size and delay based on viewport size
+    const isVeryLarge = totalPixels > LARGE_VIEWPORT_LIMIT;
+    const currentBatchSize = isVeryLarge ? LARGE_BATCH_SIZE : BATCH_SIZE;
+    const currentDelay = isVeryLarge ? LARGE_BATCH_DELAY_MS : BATCH_DELAY_MS;
 
+    // Process in batches
+    for (let i = 0; i < allCoords.length; i += currentBatchSize) {
+      const batch = allCoords.slice(i, i + currentBatchSize);
+      const batchPromises = batch.map(({ x, y }) =>
+        this.getPixel(x, y).then((pixel) => {
+          // Cache ALL pixels that exist (have been purchased)
+          if (pixel) {
+            pixels.set(`${x},${y}`, pixel);
+          }
+        })
+      );
+
+      await Promise.all(batchPromises);
+
+      // Add small delay between batches (except for last batch)
+      if (i + currentBatchSize < allCoords.length) {
+        await new Promise(resolve => setTimeout(resolve, currentDelay));
+      }
+
+      // Log progress for large viewports
+      if (isVeryLarge && i % 1000 === 0) {
+        console.log(`[Pixel] Loading progress: ${i}/${allCoords.length} pixels checked...`);
+      }
+    }
+
+    const sizeLabel = isVeryLarge ? 'very large' : 'medium';
+    console.log(`[Pixel] Loaded ${pixels.size} purchased pixels in ${sizeLabel} viewport (batched)`);
     return pixels;
   }
 
@@ -370,11 +526,259 @@ class PixelServiceClass {
    * Get all pixels owned by an address
    * Note: This is expensive - should be used sparingly
    */
-  async getPixelsByOwner(ownerAddress: string): Promise<Pixel[]> {
+  async getPixelsByOwner(_ownerAddress: string): Promise<Pixel[]> {
     // This would need an indexer in production
     // For now, return empty - not implemented on-chain
     console.warn('getPixelsByOwner requires an indexer, returning empty');
     return [];
+  }
+
+  /**
+   * Set colors for multiple pixels (batch operation)
+   * Executes transactions sequentially to avoid nonce issues
+   */
+  async setColorsInBatch(
+    callerAddress: string,
+    pixels: Array<{ x: number; y: number; color: number }>,
+    onProgress?: (completed: number, total: number) => void
+  ): Promise<{ success: number; failed: number; errors: string[] }> {
+    const results = {
+      success: 0,
+      failed: 0,
+      errors: [] as string[],
+    };
+
+    const total = pixels.length;
+
+    for (let i = 0; i < pixels.length; i++) {
+      const { x, y, color } = pixels[i];
+
+      try {
+        const result = await this.setColor(callerAddress, x, y, color);
+
+        if (result.success) {
+          results.success++;
+        } else {
+          results.failed++;
+          results.errors.push(`Pixel (${x},${y}): ${result.error || 'Unknown error'}`);
+        }
+      } catch (error) {
+        results.failed++;
+        results.errors.push(
+          `Pixel (${x},${y}): ${error instanceof Error ? error.message : 'Unknown error'}`
+        );
+      }
+
+      // Report progress
+      if (onProgress) {
+        onProgress(i + 1, total);
+      }
+
+      // Small delay to avoid rate limiting
+      if (i < pixels.length - 1) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    }
+
+    return results;
+  }
+
+  /**
+   * Upload image and apply to pixels in one operation
+   */
+  async uploadAndApplyImage(
+    callerAddress: string,
+    startX: number,
+    startY: number,
+    width: number,
+    height: number,
+    imageHash: Uint8Array,
+    linkUrl: string,
+    pixelColors: Array<{ x: number; y: number; color: number }>,
+    onProgress?: (step: string, progress: number) => void
+  ): Promise<TransactionResult> {
+    try {
+      // Step 1: Merge pixels (if width or height > 1)
+      if (width > 1 || height > 1) {
+        onProgress?.('Merging pixels...', 10);
+        const mergeResult = await this.mergePixels(
+          callerAddress,
+          startX,
+          startY,
+          width,
+          height,
+          imageHash
+        );
+
+        if (!mergeResult.success) {
+          return mergeResult;
+        }
+      }
+
+      // Step 2: Set image on the parent pixel
+      onProgress?.('Storing image reference...', 30);
+      const imageResult = await this.setImage(
+        callerAddress,
+        startX,
+        startY,
+        imageHash,
+        linkUrl
+      );
+
+      if (!imageResult.success) {
+        return imageResult;
+      }
+
+      // Step 3: Apply colors to individual pixels (optional, for non-merged preview)
+      if (pixelColors.length > 0 && pixelColors.length <= 50) {
+        onProgress?.('Applying pixel colors...', 50);
+        await this.setColorsInBatch(
+          callerAddress,
+          pixelColors,
+          (completed, total) => {
+            const progress = 50 + (completed / total) * 40;
+            onProgress?.(`Applying colors (${completed}/${total})...`, progress);
+          }
+        );
+      }
+
+      onProgress?.('Complete!', 100);
+
+      return {
+        success: true,
+        txHash: imageResult.txHash,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to upload image',
+      };
+    }
+  }
+
+  // ===========================================================================
+  // MARKETPLACE FUNCTIONS
+  // ===========================================================================
+
+  /**
+   * List a pixel for sale on the secondary market
+   * @param ownerAddress The owner listing the pixel
+   * @param x X coordinate
+   * @param y Y coordinate
+   * @param priceXLM Price in XLM
+   */
+  async listForSale(
+    ownerAddress: string,
+    x: number,
+    y: number,
+    priceXLM: number
+  ): Promise<TransactionResult> {
+    const priceStroops = xlmToStroops(priceXLM);
+    const config = await this.getGridConfig();
+    if (!config) {
+      return { success: false, error: 'Could not load grid config' };
+    }
+    const pixelId = y * config.width + x;
+
+    return sorobanService.executeTransaction(
+      CONTRACT_ID,
+      'list_for_sale',
+      [
+        SorobanServiceClass.toAddress(ownerAddress),
+        SorobanServiceClass.toU32(pixelId),
+        SorobanServiceClass.toI128(priceStroops),
+      ],
+      ownerAddress
+    );
+  }
+
+  /**
+   * Cancel a marketplace listing
+   */
+  async cancelListing(ownerAddress: string, x: number, y: number): Promise<TransactionResult> {
+    const config = await this.getGridConfig();
+    if (!config) {
+      return { success: false, error: 'Could not load grid config' };
+    }
+    const pixelId = y * config.width + x;
+
+    return sorobanService.executeTransaction(
+      CONTRACT_ID,
+      'cancel_listing',
+      [
+        SorobanServiceClass.toAddress(ownerAddress),
+        SorobanServiceClass.toU32(pixelId),
+      ],
+      ownerAddress
+    );
+  }
+
+  /**
+   * Buy a listed pixel from the marketplace
+   * Buyer pays the full price, 3% goes to treasury, 97% to seller
+   */
+  async buyListed(buyerAddress: string, x: number, y: number): Promise<TransactionResult> {
+    const config = await this.getGridConfig();
+    if (!config) {
+      return { success: false, error: 'Could not load grid config' };
+    }
+    const pixelId = y * config.width + x;
+
+    return sorobanService.executeTransaction(
+      CONTRACT_ID,
+      'buy_listed',
+      [
+        SorobanServiceClass.toAddress(buyerAddress),
+        SorobanServiceClass.toU32(pixelId),
+      ],
+      buyerAddress
+    );
+  }
+
+  /**
+   * Get a marketplace listing for a pixel
+   */
+  async getListing(x: number, y: number): Promise<SaleListing | null> {
+    const config = await this.getGridConfig();
+    if (!config) return null;
+
+    const pixelId = y * config.width + x;
+
+    const result = await sorobanService.simulateCall<SorobanSaleListing | null>(
+      CONTRACT_ID,
+      'get_listing',
+      [SorobanServiceClass.toU32(pixelId)]
+    );
+
+    if (!result.success || !result.result) {
+      return null;
+    }
+
+    const listing = mapSaleListing(pixelId, result.result);
+    listing.x = x;
+    listing.y = y;
+    return listing;
+  }
+
+  /**
+   * Calculate the breakdown of a marketplace purchase
+   */
+  calculatePurchaseBreakdown(priceXLM: number): {
+    totalXLM: number;
+    sellerXLM: number;
+    feeXLM: number;
+    feePercent: number;
+  } {
+    const priceStroops = xlmToStroops(priceXLM);
+    const feeStroops = calculateProtocolFee(priceStroops);
+    const sellerStroops = calculateSellerAmount(priceStroops);
+
+    return {
+      totalXLM: priceXLM,
+      sellerXLM: stroopsToXLM(sellerStroops),
+      feeXLM: stroopsToXLM(feeStroops),
+      feePercent: (PROTOCOL_FEE_BPS / BPS_DIVISOR) * 100,
+    };
   }
 
   /**

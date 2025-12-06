@@ -18,17 +18,35 @@
       "Task(*)",
       "NotebookEdit(*)",
       "mcp__context7__resolve-library-id",
-      "mcp__context7__get-library-docs"
+      "mcp__context7__get-library-docs",
+      "mcp__stellar__*"
     ],
     "deny": [
       "Read(**/.env)",
       "Read(**/.env.local)",
-      "Read(**/secrets/**)"
+      "Read(**/secrets/**)",
+      "Read(**/*secret*)",
+      "Read(**/*credential*)"
     ],
     "ask": []
   },
   "model": "claude-opus-4-5-20251101",
   "hooks": [
+    {
+      "name": "Session Start - Load Project State",
+      "type": "SessionStart",
+      "command": "echo '=== Astro Wall Session ===' && echo 'Network: testnet' && echo 'Core Contract: CAYGGLFB7A2MBGZ7D4OU5SZWWKN6WMR4K2ARQMWLQLPX7Z6OZTOQO2U2' && echo 'Rental Contract: CDBTB7W4LLLJCBKFQ6BSAKQVG3QOHU6D55TEWQXVGSPEWRLMWF3V4GMG'",
+      "timeout": 10,
+      "continueOnFail": true
+    },
+    {
+      "name": "Validate Network Safety",
+      "type": "PreToolUse",
+      "matcher": "Bash",
+      "command": "bash /Users/munay/dev/astro-wall/.claude/hooks/validate-network.sh \"$TOOL_INPUT\"",
+      "timeout": 5,
+      "continueOnFail": true
+    },
     {
       "name": "Format TypeScript on Write",
       "type": "PostToolUse",
@@ -48,7 +66,7 @@
       "continueOnFail": true
     },
     {
-      "name": "ESLint Check",
+      "name": "ESLint Check on Source Files",
       "type": "PostToolUse",
       "matcher": "Write|Edit",
       "glob": "frontend/src/**/*.{ts,tsx}",
@@ -57,12 +75,29 @@
       "continueOnFail": true
     },
     {
-      "name": "Format Rust on Write",
+      "name": "Format Rust on Write/Edit",
       "type": "PostToolUse",
       "matcher": "Write|Edit",
       "glob": "contracts/**/*.rs",
-      "command": "cd /Users/munay/dev/astro-wall/contracts && cargo fmt -- $FILE 2>/dev/null || true",
+      "command": "cd /Users/munay/dev/astro-wall/contracts && cargo fmt 2>/dev/null || true",
       "timeout": 30,
+      "continueOnFail": true
+    },
+    {
+      "name": "TypeScript Type Check on Contract Types",
+      "type": "PostToolUse",
+      "matcher": "Write|Edit",
+      "glob": "frontend/src/core/contracts/**/*.ts",
+      "command": "cd /Users/munay/dev/astro-wall/frontend && npx tsc --noEmit --skipLibCheck 2>&1 | head -20 || true",
+      "timeout": 60,
+      "continueOnFail": true
+    },
+    {
+      "name": "Validate Before Git Commit",
+      "type": "PreToolUse",
+      "matcher": "Bash",
+      "command": "bash /Users/munay/dev/astro-wall/.claude/hooks/pre-commit-check.sh \"$TOOL_INPUT\"",
+      "timeout": 10,
       "continueOnFail": true
     }
   ]

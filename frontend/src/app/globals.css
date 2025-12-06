@@ -17,6 +17,23 @@ html {
   scroll-behavior: smooth;
 }
 
+/* =============================================================================
+   Stellar Wallet Kit Modal Theme
+   These CSS variables cascade into Shadow DOM and override the library defaults
+   ============================================================================= */
+:root {
+  /* Modal background and text colors - MUST be at :root for Shadow DOM */
+  --modal-bg-color: #1a1a2e;
+  --modal-text-color: #e0e0e0;
+  --modal-solid-text-color: #ffffff;
+  --modal-header-button-color: #888888;
+  --modal-divider-color: rgba(255, 255, 255, 0.2);
+  --modal-help-bg-color: #141424;
+  --modal-not-available-text-color: #888888;
+  --modal-not-available-bg-color: #252540;
+  --modal-not-available-border-color: #3a3a5e;
+}
+
 body {
   background-color: var(--color-background);
   color: var(--color-text-primary);
@@ -176,4 +193,551 @@ canvas {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* =============================================================================
+   Stellar Wallet Kit Modal - Custom Dark Theme
+   ============================================================================= */
+
+/* Modal backdrop overlay */
+.stellar-wallets-modal,
+div[class*="stellar"],
+div[id*="stellar"],
+div[class*="swk"],
+div[id*="swk"] {
+  --swk-backdrop-bg: rgba(0, 0, 0, 0.85) !important;
+  z-index: var(--z-modal-backdrop) !important;
+}
+
+/* Modal container - target all possible selectors */
+dialog.stellar-wallets-modal,
+.stellar-wallets-modal dialog,
+.stellar-wallets-modal [role="dialog"],
+div[class*="stellar"] dialog,
+div[class*="stellar"] [role="dialog"],
+div[id*="stellar-modal"],
+div[class*="swk-modal"] {
+  background-color: var(--color-surface) !important;
+  border: 1px solid var(--color-border) !important;
+  border-radius: var(--radius-xl) !important;
+  color: var(--color-text-primary) !important;
+  box-shadow: var(--shadow-2xl) !important;
+  padding: var(--space-6) !important;
+}
+
+/* Modal content wrapper - all divs inside modal */
+.stellar-wallets-modal > div,
+.stellar-wallets-modal div,
+.stellar-wallets-modal [class*="modal"],
+.stellar-wallets-modal [class*="Modal"],
+.stellar-wallets-modal [class*="content"],
+.stellar-wallets-modal [class*="Content"],
+.stellar-wallets-modal [class*="wrapper"],
+.stellar-wallets-modal [class*="Wrapper"],
+.stellar-wallets-modal [class*="container"],
+.stellar-wallets-modal [class*="Container"] {
+  background-color: transparent !important;
+  color: var(--color-text-primary) !important;
+}
+
+/* Modal title / header - ensure all headings are visible */
+.stellar-wallets-modal h1,
+.stellar-wallets-modal h2,
+.stellar-wallets-modal h3,
+.stellar-wallets-modal h4,
+.stellar-wallets-modal h5,
+.stellar-wallets-modal h6,
+.stellar-wallets-modal [class*="title"],
+.stellar-wallets-modal [class*="Title"],
+.stellar-wallets-modal [class*="header"],
+.stellar-wallets-modal [class*="Header"],
+.stellar-wallets-modal [class*="heading"],
+.stellar-wallets-modal [class*="Heading"] {
+  color: var(--color-text-primary) !important;
+  font-weight: 600 !important;
+  margin-bottom: var(--space-4) !important;
+}
+
+/* All text elements - comprehensive coverage */
+.stellar-wallets-modal p,
+.stellar-wallets-modal span,
+.stellar-wallets-modal label,
+.stellar-wallets-modal a,
+.stellar-wallets-modal strong,
+.stellar-wallets-modal em,
+.stellar-wallets-modal div[class*="text"],
+.stellar-wallets-modal div[class*="Text"],
+.stellar-wallets-modal div[class*="label"],
+.stellar-wallets-modal div[class*="Label"] {
+  color: var(--color-text-primary) !important;
+}
+
+/* Muted/secondary text */
+.stellar-wallets-modal [class*="muted"],
+.stellar-wallets-modal [class*="Muted"],
+.stellar-wallets-modal [class*="secondary"],
+.stellar-wallets-modal [class*="Secondary"],
+.stellar-wallets-modal [class*="description"],
+.stellar-wallets-modal [class*="Description"],
+.stellar-wallets-modal [class*="subtitle"],
+.stellar-wallets-modal [class*="Subtitle"],
+.stellar-wallets-modal small,
+.stellar-wallets-modal .text-sm {
+  color: var(--color-text-secondary) !important;
+  opacity: 1 !important;
+}
+
+/* Wallet list container */
+.stellar-wallets-modal ul,
+.stellar-wallets-modal ol,
+.stellar-wallets-modal [class*="list"],
+.stellar-wallets-modal [class*="List"],
+.stellar-wallets-modal [class*="grid"],
+.stellar-wallets-modal [class*="Grid"] {
+  background-color: transparent !important;
+  list-style: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+
+/* Wallet list items */
+.stellar-wallets-modal li,
+.stellar-wallets-modal [class*="list"] > div,
+.stellar-wallets-modal [class*="List"] > div {
+  background-color: transparent !important;
+  margin-bottom: var(--space-3) !important;
+}
+
+/* Wallet option buttons/cards - ALL possible variants */
+.stellar-wallets-modal button,
+.stellar-wallets-modal [role="button"],
+.stellar-wallets-modal [class*="wallet"],
+.stellar-wallets-modal [class*="Wallet"],
+.stellar-wallets-modal [class*="option"],
+.stellar-wallets-modal [class*="Option"],
+.stellar-wallets-modal [class*="item"],
+.stellar-wallets-modal [class*="Item"],
+.stellar-wallets-modal [class*="card"],
+.stellar-wallets-modal [class*="Card"],
+.stellar-wallets-modal a[class*="button"],
+.stellar-wallets-modal a[class*="Button"] {
+  background-color: var(--color-surface-elevated) !important;
+  border: 1px solid var(--color-border) !important;
+  border-radius: var(--radius-lg) !important;
+  color: var(--color-text-primary) !important;
+  padding: var(--space-4) !important;
+  transition: all var(--transition-normal) !important;
+  cursor: pointer !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: var(--space-3) !important;
+  width: 100% !important;
+  text-align: left !important;
+}
+
+/* Button and wallet option text - ensure ALL nested text is visible */
+.stellar-wallets-modal button *,
+.stellar-wallets-modal [role="button"] *,
+.stellar-wallets-modal [class*="wallet"] *,
+.stellar-wallets-modal [class*="Wallet"] *,
+.stellar-wallets-modal [class*="option"] *,
+.stellar-wallets-modal [class*="Option"] *,
+.stellar-wallets-modal [class*="item"] *,
+.stellar-wallets-modal [class*="Item"] * {
+  color: var(--color-text-primary) !important;
+}
+
+/* Button hover state */
+.stellar-wallets-modal button:hover,
+.stellar-wallets-modal [role="button"]:hover,
+.stellar-wallets-modal [class*="wallet"]:hover,
+.stellar-wallets-modal [class*="Wallet"]:hover,
+.stellar-wallets-modal [class*="option"]:hover,
+.stellar-wallets-modal [class*="Option"]:hover,
+.stellar-wallets-modal [class*="item"]:hover,
+.stellar-wallets-modal [class*="Item"]:hover {
+  background-color: var(--color-accent) !important;
+  border-color: var(--color-accent) !important;
+  transform: translateY(-2px) !important;
+  box-shadow: var(--shadow-md) !important;
+}
+
+/* Button hover text - invert colors on hover */
+.stellar-wallets-modal button:hover *,
+.stellar-wallets-modal [role="button"]:hover *,
+.stellar-wallets-modal [class*="wallet"]:hover *,
+.stellar-wallets-modal [class*="option"]:hover *,
+.stellar-wallets-modal [class*="item"]:hover * {
+  color: var(--color-text-inverse) !important;
+}
+
+/* Button active/pressed state */
+.stellar-wallets-modal button:active,
+.stellar-wallets-modal [class*="wallet"]:active,
+.stellar-wallets-modal [class*="option"]:active {
+  transform: translateY(0) !important;
+  box-shadow: var(--shadow-sm) !important;
+}
+
+/* Button focus state (accessibility) */
+.stellar-wallets-modal button:focus-visible,
+.stellar-wallets-modal [class*="wallet"]:focus-visible,
+.stellar-wallets-modal [class*="option"]:focus-visible {
+  outline: 2px solid var(--color-accent) !important;
+  outline-offset: 2px !important;
+}
+
+/* Close button */
+.stellar-wallets-modal [class*="close"],
+.stellar-wallets-modal [class*="Close"],
+.stellar-wallets-modal [aria-label*="close"],
+.stellar-wallets-modal [aria-label*="Close"],
+.stellar-wallets-modal button[class*="close"],
+.stellar-wallets-modal button[aria-label*="close"] {
+  color: var(--color-text-muted) !important;
+  background-color: transparent !important;
+  border: none !important;
+  padding: var(--space-2) !important;
+  width: auto !important;
+  min-width: auto !important;
+}
+
+.stellar-wallets-modal [class*="close"]:hover,
+.stellar-wallets-modal [class*="Close"]:hover,
+.stellar-wallets-modal button[class*="close"]:hover {
+  color: var(--color-text-primary) !important;
+  background-color: var(--color-surface-elevated) !important;
+  transform: none !important;
+}
+
+.stellar-wallets-modal [class*="close"]:hover *,
+.stellar-wallets-modal button[class*="close"]:hover * {
+  color: var(--color-text-primary) !important;
+}
+
+/* Disabled state - all variants */
+.stellar-wallets-modal button:disabled,
+.stellar-wallets-modal [class*="disabled"],
+.stellar-wallets-modal [class*="Disabled"],
+.stellar-wallets-modal [class*="unavailable"],
+.stellar-wallets-modal [class*="Unavailable"],
+.stellar-wallets-modal [class*="notAvailable"],
+.stellar-wallets-modal [class*="NotAvailable"],
+.stellar-wallets-modal [aria-disabled="true"] {
+  opacity: 0.5 !important;
+  cursor: not-allowed !important;
+  pointer-events: none !important;
+}
+
+.stellar-wallets-modal button:disabled *,
+.stellar-wallets-modal [class*="disabled"] *,
+.stellar-wallets-modal [class*="unavailable"] * {
+  color: var(--color-text-muted) !important;
+}
+
+/* "Not installed" or warning text */
+.stellar-wallets-modal [class*="notInstalled"],
+.stellar-wallets-modal [class*="NotInstalled"],
+.stellar-wallets-modal [class*="warning"],
+.stellar-wallets-modal [class*="Warning"],
+.stellar-wallets-modal [class*="error"],
+.stellar-wallets-modal [class*="Error"] {
+  color: var(--color-warning) !important;
+}
+
+/* Wallet icons and images */
+.stellar-wallets-modal img,
+.stellar-wallets-modal svg,
+.stellar-wallets-modal [class*="icon"],
+.stellar-wallets-modal [class*="Icon"],
+.stellar-wallets-modal [class*="logo"],
+.stellar-wallets-modal [class*="Logo"] {
+  filter: none !important;
+  opacity: 1 !important;
+  flex-shrink: 0 !important;
+  width: auto !important;
+  height: auto !important;
+  max-width: 40px !important;
+  max-height: 40px !important;
+}
+
+/* SVG path colors (some icons might have hardcoded fills) */
+.stellar-wallets-modal svg path {
+  fill: currentColor !important;
+}
+
+/* Wallet name text */
+.stellar-wallets-modal [class*="name"],
+.stellar-wallets-modal [class*="Name"],
+.stellar-wallets-modal [class*="wallet"] p,
+.stellar-wallets-modal [class*="wallet"] span {
+  color: inherit !important;
+  font-weight: 500 !important;
+  font-size: var(--text-base) !important;
+}
+
+/* Scrollbar in modal */
+.stellar-wallets-modal ::-webkit-scrollbar {
+  width: 8px !important;
+  height: 8px !important;
+}
+
+.stellar-wallets-modal ::-webkit-scrollbar-track {
+  background: var(--color-surface) !important;
+  border-radius: var(--radius-full) !important;
+}
+
+.stellar-wallets-modal ::-webkit-scrollbar-thumb {
+  background: var(--color-border) !important;
+  border-radius: var(--radius-full) !important;
+}
+
+.stellar-wallets-modal ::-webkit-scrollbar-thumb:hover {
+  background: var(--color-border-focus) !important;
+}
+
+/* Modal animations */
+.stellar-wallets-modal {
+  animation: fade-in var(--transition-normal) !important;
+}
+
+.stellar-wallets-modal dialog,
+.stellar-wallets-modal [role="dialog"] {
+  animation: zoom-in-95 var(--transition-slow) !important;
+}
+
+/* Links inside modal */
+.stellar-wallets-modal a {
+  color: var(--color-accent) !important;
+  text-decoration: underline !important;
+}
+
+.stellar-wallets-modal a:hover {
+  color: var(--color-accent-hover) !important;
+}
+
+/* Input fields (if any) */
+.stellar-wallets-modal input,
+.stellar-wallets-modal textarea,
+.stellar-wallets-modal select {
+  background-color: var(--color-surface-elevated) !important;
+  border: 1px solid var(--color-border) !important;
+  border-radius: var(--radius-md) !important;
+  color: var(--color-text-primary) !important;
+  padding: var(--space-3) !important;
+}
+
+.stellar-wallets-modal input:focus,
+.stellar-wallets-modal textarea:focus,
+.stellar-wallets-modal select:focus {
+  border-color: var(--color-border-focus) !important;
+  outline: none !important;
+}
+
+/* Loading spinner (if modal has one) */
+.stellar-wallets-modal [class*="spinner"],
+.stellar-wallets-modal [class*="Spinner"],
+.stellar-wallets-modal [class*="loading"],
+.stellar-wallets-modal [class*="Loading"] {
+  color: var(--color-text-primary) !important;
+}
+
+/* Dividers */
+.stellar-wallets-modal hr,
+.stellar-wallets-modal [class*="divider"],
+.stellar-wallets-modal [class*="Divider"],
+.stellar-wallets-modal [class*="separator"],
+.stellar-wallets-modal [class*="Separator"] {
+  border-color: var(--color-border) !important;
+  background-color: var(--color-border) !important;
+  opacity: 1 !important;
+}
+
+/* =============================================================================
+   STELLAR WALLETS KIT - EXACT CLASS SELECTORS
+   These are the ACTUAL class names used by @creit.tech/stellar-wallets-kit
+   The library uses Lit Elements with Light DOM (NOT Shadow DOM)
+   ============================================================================= */
+
+/* Main modal element (custom element tag) */
+stellar-wallets-modal {
+  --modal-bg-color: #1a1a2e !important;
+  --modal-text-color: #ffffff !important;
+  --modal-solid-text-color: #ffffff !important;
+  --modal-header-button-color: #888888 !important;
+  --modal-divider-color: rgba(255, 255, 255, 0.3) !important;
+  --modal-help-bg-color: #141424 !important;
+  --modal-not-available-text-color: #aaaaaa !important;
+  --modal-not-available-bg-color: #252540 !important;
+  --modal-not-available-border-color: #3a3a5e !important;
+}
+
+/* Dialog container inside the modal */
+stellar-wallets-modal dialog,
+stellar-wallets-modal .dialog {
+  background-color: #1a1a2e !important;
+  color: #ffffff !important;
+  border: 1px solid #3a3a5e !important;
+  border-radius: 16px !important;
+}
+
+/* Modal body where wallets are listed */
+stellar-wallets-modal .wallets-body,
+stellar-wallets-modal .dialog-body {
+  background-color: transparent !important;
+}
+
+/* WALLET LIST ITEMS - THE KEY SELECTORS */
+stellar-wallets-modal .wallets-body__item {
+  background-color: #252540 !important;
+  color: #ffffff !important;
+  border: 1px solid #3a3a5e !important;
+  border-radius: 12px !important;
+  padding: 12px 16px !important;
+  margin-bottom: 8px !important;
+  cursor: pointer !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 12px !important;
+  transition: all 0.15s ease !important;
+}
+
+stellar-wallets-modal .wallets-body__item:hover {
+  background-color: #5865F2 !important;
+  border-color: #5865F2 !important;
+  transform: translateY(-1px) !important;
+}
+
+/* Text inside wallet items */
+stellar-wallets-modal .wallets-body__item * {
+  color: #ffffff !important;
+}
+
+/* Dialog text classes - EXACT names from the library */
+stellar-wallets-modal .dialog-text {
+  color: #e0e0e0 !important;
+}
+
+stellar-wallets-modal .dialog-text-solid {
+  color: #ffffff !important;
+  font-weight: 600 !important;
+}
+
+/* Wallet name inside the item */
+stellar-wallets-modal .wallet-name,
+stellar-wallets-modal .wallets-body__item span,
+stellar-wallets-modal .wallets-body__item p {
+  color: #ffffff !important;
+  font-size: 14px !important;
+  font-weight: 500 !important;
+}
+
+/* Modal header */
+stellar-wallets-modal .dialog-header,
+stellar-wallets-modal .modal-header {
+  color: #ffffff !important;
+  border-bottom: 1px solid #3a3a5e !important;
+  padding-bottom: 12px !important;
+  margin-bottom: 16px !important;
+}
+
+stellar-wallets-modal .dialog-header h2,
+stellar-wallets-modal .dialog-header h3,
+stellar-wallets-modal .modal-header h2,
+stellar-wallets-modal .modal-header h3 {
+  color: #ffffff !important;
+  font-weight: 600 !important;
+}
+
+/* Close button */
+stellar-wallets-modal .close-button,
+stellar-wallets-modal .dialog-close,
+stellar-wallets-modal button[class*="close"] {
+  color: #888888 !important;
+  background: transparent !important;
+  border: none !important;
+}
+
+stellar-wallets-modal .close-button:hover,
+stellar-wallets-modal .dialog-close:hover {
+  color: #ffffff !important;
+}
+
+/* Not available wallets */
+stellar-wallets-modal .wallets-body__item--not-available,
+stellar-wallets-modal .wallet-not-available {
+  opacity: 0.6 !important;
+  background-color: #1a1a2e !important;
+}
+
+/* Help text / footer */
+stellar-wallets-modal .dialog-help,
+stellar-wallets-modal .modal-footer {
+  background-color: #141424 !important;
+  color: #888888 !important;
+  border-top: 1px solid #3a3a5e !important;
+  padding-top: 12px !important;
+  margin-top: 16px !important;
+}
+
+/* Wallet icons */
+stellar-wallets-modal .wallet-icon,
+stellar-wallets-modal .wallets-body__item img,
+stellar-wallets-modal .wallets-body__item svg {
+  width: 32px !important;
+  height: 32px !important;
+  border-radius: 8px !important;
+}
+
+/* Backdrop */
+stellar-wallets-modal::backdrop,
+stellar-wallets-modal .modal-backdrop {
+  background-color: rgba(0, 0, 0, 0.8) !important;
+}
+
+/* =============================================================================
+   FALLBACK: Target by element type inside stellar-wallets-modal
+   ============================================================================= */
+
+stellar-wallets-modal button {
+  background-color: #252540 !important;
+  color: #ffffff !important;
+  border: 1px solid #3a3a5e !important;
+  border-radius: 12px !important;
+  padding: 12px 16px !important;
+  cursor: pointer !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 12px !important;
+  width: 100% !important;
+  font-size: 14px !important;
+  font-weight: 500 !important;
+  transition: all 0.15s ease !important;
+}
+
+stellar-wallets-modal button:hover {
+  background-color: #5865F2 !important;
+  border-color: #5865F2 !important;
+}
+
+stellar-wallets-modal button * {
+  color: #ffffff !important;
+}
+
+stellar-wallets-modal h1,
+stellar-wallets-modal h2,
+stellar-wallets-modal h3,
+stellar-wallets-modal h4 {
+  color: #ffffff !important;
+}
+
+stellar-wallets-modal p,
+stellar-wallets-modal span,
+stellar-wallets-modal label,
+stellar-wallets-modal a {
+  color: #e0e0e0 !important;
+}
+
+stellar-wallets-modal a:hover {
+  color: #5865F2 !important;
 }

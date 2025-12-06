@@ -12,10 +12,16 @@
 
 #![no_std]
 
-use soroban_sdk::{
-    contract, contractimpl, contracttype, symbol_short,
-    Address, Env, Symbol,
-};
+use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, token, Address, Env, Symbol};
+
+// ============================================================================
+// CONSTANTES DE FEES - 3% para el equipo en TODAS las operaciones
+// ============================================================================
+
+/// Fee del protocolo en basis points (3% = 300 bps)
+const PROTOCOL_FEE_BPS: i128 = 300;
+/// Divisor para calcular porcentajes
+const BPS_DIVISOR: i128 = 10_000;
 
 // ============================================================================
 // TIPOS DE DATOS
@@ -61,12 +67,18 @@ pub struct RentalConfig {
     pub admin: Address,
     /// Dirección del contrato principal de píxeles
     pub pixel_grid_contract: Address,
-    /// Fee del protocolo (porcentaje * 100, ej: 500 = 5%)
-    pub protocol_fee_bps: u32,
+    /// Treasury del proyecto (recibe 3% de fees)
+    pub treasury: Address,
+    /// Token nativo para pagos (XLM wrapped)
+    pub native_token: Address,
     /// Depósito de seguridad requerido (porcentaje * 100)
     pub security_deposit_bps: u32,
     /// Si el contrato está pausado
     pub paused: bool,
+    /// Total de fees recaudados
+    pub total_fees_collected: i128,
+    /// Total de volumen de rentas
+    pub total_rental_volume: i128,
 }
 
 // ============================================================================
@@ -90,24 +102,27 @@ impl PixelGridRental {
     // ========================================================================
 
     /// Inicializa el contrato de rental
+    /// Fee fijo de 3% en todas las operaciones
     pub fn initialize(
         env: Env,
         admin: Address,
         pixel_grid_contract: Address,
-        protocol_fee_bps: u32,
+        treasury: Address,
+        native_token: Address,
     ) {
         if env.storage().instance().has(&CONFIG_KEY) {
             panic!("Already initialized");
         }
 
-        assert!(protocol_fee_bps <= 1000, "Fee too high"); // Max 10%
-
         let config = RentalConfig {
             admin,
             pixel_grid_contract,
-            protocol_fee_bps,
+            treasury,
+            native_token,
             security_deposit_bps: 1000, // 10% de depósito por defecto
             paused: false,
+            total_fees_collected: 0,
+            total_rental_volume: 0,
         };
 
         env.storage().instance().set(&CONFIG_KEY, &config);
@@ -152,12 +167,12 @@ impl PixelGridRental {
 
         let listing_key = Self::listing_key(x, y);
         env.storage().persistent().set(&listing_key, &listing);
-        env.storage().persistent().extend_ttl(&listing_key, 50_000, 200_000);
+        env.storage()
+            .persistent()
+            .extend_ttl(&listing_key, 50_000, 200_000);
 
-        env.events().publish(
-            (symbol_short!("list"),),
-            (owner, x, y, price_per_day),
-        );
+        env.events()
+            .publish((symbol_short!("list"),), (owner, x, y, price_per_day));
     }
 
     /// Desactiva un listado
@@ -165,7 +180,10 @@ impl PixelGridRental {
         owner.require_auth();
 
         let listing_key = Self::listing_key(x, y);
-        let mut listing: RentalListing = env.storage().persistent().get(&listing_key)
+        let mut listing: RentalListing = env
+            .storage()
+            .persistent()
+            .get(&listing_key)
             .expect("Listing not found");
 
         assert!(listing.owner == owner, "Not listing owner");
@@ -173,10 +191,8 @@ impl PixelGridRental {
         listing.active = false;
         env.storage().persistent().set(&listing_key, &listing);
 
-        env.events().publish(
-            (symbol_short!("unlist"),),
-            (owner, x, y),
-        );
+        env.events()
+            .publish((symbol_short!("unlist"),), (owner, x, y));
     }
 
     // ========================================================================
@@ -184,27 +200,28 @@ impl PixelGridRental {
     // ========================================================================
 
     /// Alquila un píxel de un listado existente
-    pub fn rent(
-        env: Env,
-        renter: Address,
-        x: u32,
-        y: u32,
-        duration: u64,
-    ) {
+    /// 3% fee va al treasury, 97% al owner del píxel
+    pub fn rent(env: Env, renter: Address, x: u32, y: u32, duration: u64) {
         renter.require_auth();
 
-        let config = Self::get_config(&env);
+        let mut config = Self::get_config(&env);
         Self::require_not_paused(&config);
 
         // Verificar que no haya un alquiler activo
         let rental_key = Self::rental_key(x, y);
         if let Some(existing) = env.storage().persistent().get::<_, RentalInfo>(&rental_key) {
-            assert!(existing.expires < env.ledger().timestamp(), "Already rented");
+            assert!(
+                existing.expires < env.ledger().timestamp(),
+                "Already rented"
+            );
         }
 
         // Obtener listado
         let listing_key = Self::listing_key(x, y);
-        let listing: RentalListing = env.storage().persistent().get(&listing_key)
+        let listing: RentalListing = env
+            .storage()
+            .persistent()
+            .get(&listing_key)
             .expect("Listing not found");
 
         assert!(listing.active, "Listing not active");
@@ -213,17 +230,28 @@ impl PixelGridRental {
         assert!(renter != listing.owner, "Cannot rent own pixel");
 
         // Calcular precio total
-        let days = (duration + SECONDS_PER_DAY - 1) / SECONDS_PER_DAY; // Redondear arriba
+        let days = duration.div_ceil(SECONDS_PER_DAY);
         let total_price = listing.price_per_day * (days as i128);
 
-        // Calcular fees
-        let protocol_fee = (total_price * (config.protocol_fee_bps as i128)) / 10000;
-        let _owner_payment = total_price - protocol_fee;
+        // ====================================================================
+        // PAGO REAL - 3% fee para el equipo, 97% para el owner
+        // ====================================================================
+        let token_client = token::Client::new(&env, &config.native_token);
 
-        // TODO: Transferir pagos con token contract
-        // let token_client = token::Client::new(&env, &payment_token);
-        // token_client.transfer(&renter, &listing.owner, &owner_payment);
-        // token_client.transfer(&renter, &config.admin, &protocol_fee);
+        // Calcular fee (3%)
+        let protocol_fee = (total_price * PROTOCOL_FEE_BPS) / BPS_DIVISOR;
+        let owner_payment = total_price - protocol_fee;
+
+        // Transferir al owner del píxel (97%)
+        token_client.transfer(&renter, &listing.owner, &owner_payment);
+
+        // Transferir fee al treasury (3%)
+        token_client.transfer(&renter, &config.treasury, &protocol_fee);
+
+        // Actualizar estadísticas
+        config.total_fees_collected += protocol_fee;
+        config.total_rental_volume += total_price;
+        env.storage().instance().set(&CONFIG_KEY, &config);
 
         // Crear rental
         let rental = RentalInfo {
@@ -235,30 +263,38 @@ impl PixelGridRental {
         };
 
         env.storage().persistent().set(&rental_key, &rental);
-        env.storage().persistent().extend_ttl(&rental_key, 50_000, 200_000);
+        env.storage()
+            .persistent()
+            .extend_ttl(&rental_key, 50_000, 200_000);
 
         env.events().publish(
             (symbol_short!("rent"),),
-            (renter, x, y, duration, total_price),
+            (renter.clone(), x, y, duration, total_price),
         );
+
+        env.events()
+            .publish((symbol_short!("fee"),), (renter, protocol_fee));
     }
 
     /// Finaliza un alquiler expirado (opcional, para limpiar storage)
     pub fn finalize_rental(env: Env, x: u32, y: u32) {
         let rental_key = Self::rental_key(x, y);
-        let rental: RentalInfo = env.storage().persistent().get(&rental_key)
+        let rental: RentalInfo = env
+            .storage()
+            .persistent()
+            .get(&rental_key)
             .expect("No active rental");
 
-        assert!(env.ledger().timestamp() >= rental.expires, "Rental not expired");
+        assert!(
+            env.ledger().timestamp() >= rental.expires,
+            "Rental not expired"
+        );
         assert!(!rental.disputed, "Rental is disputed");
 
         // Eliminar rental expirado
         env.storage().persistent().remove(&rental_key);
 
-        env.events().publish(
-            (symbol_short!("finalize"),),
-            (x, y),
-        );
+        env.events().publish((symbol_short!("finalize"),), (x, y));
     }
 
     // ========================================================================
@@ -299,19 +335,14 @@ impl PixelGridRental {
     }
 
     /// Calcula el precio de un alquiler
-    pub fn calculate_rental_price(
-        env: Env,
-        x: u32,
-        y: u32,
-        duration: u64,
-    ) -> Option<i128> {
+    pub fn calculate_rental_price(env: Env, x: u32, y: u32, duration: u64) -> Option<i128> {
         let listing = Self::get_listing(env, x, y)?;
 
         if !listing.active {
             return None;
         }
 
-        let days = (duration + SECONDS_PER_DAY - 1) / SECONDS_PER_DAY;
+        let days = duration.div_ceil(SECONDS_PER_DAY);
         Some(listing.price_per_day * (days as i128))
     }
 
@@ -329,7 +360,10 @@ impl PixelGridRental {
         disputer.require_auth();
 
         let rental_key = Self::rental_key(x, y);
-        let mut rental: RentalInfo = env.storage().persistent().get(&rental_key)
+        let mut rental: RentalInfo = env
+            .storage()
+            .persistent()
+            .get(&rental_key)
             .expect("No active rental");
 
         assert!(
@@ -342,44 +376,46 @@ impl PixelGridRental {
         rental.disputed = true;
         env.storage().persistent().set(&rental_key, &rental);
 
-        env.events().publish(
-            (symbol_short!("dispute"),),
-            (disputer, x, y),
-        );
+        env.events()
+            .publish((symbol_short!("dispute"),), (disputer, x, y));
     }
 
     /// Resuelve una disputa (solo admin)
-    pub fn resolve_dispute(
-        env: Env,
-        admin: Address,
-        x: u32,
-        y: u32,
-        refund_renter: bool,
-    ) {
+    /// La resolución marca el rental como finalizado.
+    /// NOTA: Los pagos ya fueron realizados al momento del rent (97% al owner, 3% al treasury).
+    /// Si refund_renter es true, se emite un evento indicando que el owner DEBE
+    /// reembolsar manualmente al renter. Esto requiere cooperación del owner.
+    /// Para refunds automáticos, se necesitaría un sistema de escrow (mejora futura).
+    pub fn resolve_dispute(env: Env, admin: Address, x: u32, y: u32, refund_renter: bool) {
         admin.require_auth();
 
         let config = Self::get_config(&env);
         assert!(config.admin == admin, "Not admin");
 
         let rental_key = Self::rental_key(x, y);
-        let rental: RentalInfo = env.storage().persistent().get(&rental_key)
+        let rental: RentalInfo = env
+            .storage()
+            .persistent()
+            .get(&rental_key)
             .expect("No active rental");
 
         assert!(rental.disputed, "Not disputed");
 
-        // TODO: Procesar reembolso o pago según la resolución
-        // if refund_renter {
-        //     // Reembolsar al renter
-        // } else {
-        //     // Pagar al owner
-        // }
+        // Calcular monto que debería reembolsarse (para el evento)
+        let refund_amount = if refund_renter {
+            (rental.amount_paid * (BPS_DIVISOR - PROTOCOL_FEE_BPS)) / BPS_DIVISOR
+        } else {
+            0
+        };
 
         // Eliminar rental
         env.storage().persistent().remove(&rental_key);
 
+        // Emitir evento con detalles de la resolución
+        // Si refund_renter es true, el owner debe cooperar para devolver los fondos
         env.events().publish(
             (symbol_short!("resolve"),),
-            (x, y, refund_renter),
+            (x, y, refund_renter, refund_amount, rental.owner, rental.renter),
         );
     }
 
@@ -387,17 +423,8 @@ impl PixelGridRental {
     // FUNCIONES DE ADMIN
     // ========================================================================
 
-    /// Actualiza el fee del protocolo
-    pub fn update_protocol_fee(env: Env, admin: Address, new_fee_bps: u32) {
-        admin.require_auth();
-
-        let mut config = Self::get_config(&env);
-        assert!(config.admin == admin, "Not admin");
-        assert!(new_fee_bps <= 1000, "Fee too high");
-
-        config.protocol_fee_bps = new_fee_bps;
-        env.storage().instance().set(&CONFIG_KEY, &config);
-    }
+    // Nota: El fee del protocolo es constante (3% = 300 bps) y no se puede modificar.
+    // Esto es intencional para mantener la transparencia con la comunidad.
 
     /// Pausa/despausa el contrato
     pub fn set_paused(env: Env, admin: Address, paused: bool) {
@@ -415,7 +442,9 @@ impl PixelGridRental {
     // ========================================================================
 
     fn get_config(env: &Env) -> RentalConfig {
-        env.storage().instance().get(&CONFIG_KEY)
+        env.storage()
+            .instance()
+            .get(&CONFIG_KEY)
             .expect("Not initialized")
     }
 
@@ -441,6 +470,18 @@ mod test {
     use super::*;
     use soroban_sdk::testutils::{Address as _, Ledger as _};
 
+    /// Crea un token de prueba y lo registra en el entorno
+    fn create_test_token(env: &Env, admin: &Address) -> Address {
+        let token_id = env.register_stellar_asset_contract_v2(admin.clone());
+        token_id.address()
+    }
+
+    /// Mintea tokens a una dirección para pruebas
+    fn mint_tokens(env: &Env, token: &Address, _admin: &Address, to: &Address, amount: i128) {
+        let admin_client = token::StellarAssetClient::new(env, token);
+        admin_client.mint(to, &amount);
+    }
+
     #[test]
     fn test_initialize() {
         let env = Env::default();
@@ -449,15 +490,19 @@ mod test {
 
         let admin = Address::generate(&env);
         let pixel_contract = Address::generate(&env);
+        let treasury = Address::generate(&env);
+        let native_token = create_test_token(&env, &admin);
 
-        client.initialize(&admin, &pixel_contract, &500); // 5% fee
+        client.initialize(&admin, &pixel_contract, &treasury, &native_token);
 
         let config = client.get_config_info();
-        assert_eq!(config.protocol_fee_bps, 500);
+        assert_eq!(config.admin, admin);
+        assert_eq!(config.treasury, treasury);
+        // Fee es constante (3% = 300 bps)
     }
 
     #[test]
-    fn test_list_and_rent() {
+    fn test_list_for_rent() {
         let env = Env::default();
         env.mock_all_auths();
 
@@ -466,17 +511,15 @@ mod test {
 
         let admin = Address::generate(&env);
         let pixel_contract = Address::generate(&env);
+        let treasury = Address::generate(&env);
+        let native_token = create_test_token(&env, &admin);
         let owner = Address::generate(&env);
-        let renter = Address::generate(&env);
 
-        client.initialize(&admin, &pixel_contract, &500);
+        client.initialize(&admin, &pixel_contract, &treasury, &native_token);
 
         // Listar píxel
         client.list_for_rent(
-            &owner,
-            &50,
-            &50,
-            &1_000_000, // 1 XLM por día
+            &owner, &50, &50, &10_000_000, // 1 XLM por día (en stroops)
             &86400,     // Min 1 día
             &604800,    // Max 7 días
         );
@@ -484,16 +527,61 @@ mod test {
         // Verificar listado
         let listing = client.get_listing(&50, &50);
         assert!(listing.is_some());
-        assert_eq!(listing.unwrap().price_per_day, 1_000_000);
+        let listing = listing.unwrap();
+        assert_eq!(listing.price_per_day, 10_000_000);
+        assert_eq!(listing.owner, owner);
+        assert!(listing.active);
+    }
 
-        // Alquilar
-        client.rent(&renter, &50, &50, &259200); // 3 días
+    #[test]
+    fn test_rent_with_payments() {
+        let env = Env::default();
+        env.mock_all_auths();
 
-        // Verificar alquiler
+        let contract_id = env.register_contract(None, PixelGridRental);
+        let client = PixelGridRentalClient::new(&env, &contract_id);
+
+        let admin = Address::generate(&env);
+        let pixel_contract = Address::generate(&env);
+        let treasury = Address::generate(&env);
+        let native_token = create_test_token(&env, &admin);
+        let owner = Address::generate(&env);
+        let renter = Address::generate(&env);
+
+        client.initialize(&admin, &pixel_contract, &treasury, &native_token);
+
+        // Mintear tokens al renter para pagar el alquiler
+        mint_tokens(&env, &native_token, &admin, &renter, 100_000_000); // 10 XLM
+
+        // Listar píxel: 1 XLM por día
+        client.list_for_rent(&owner, &50, &50, &10_000_000, &86400, &604800);
+
+        // Verificar balances iniciales
+        let token_client = token::Client::new(&env, &native_token);
+        assert_eq!(token_client.balance(&renter), 100_000_000);
+        assert_eq!(token_client.balance(&owner), 0);
+        assert_eq!(token_client.balance(&treasury), 0);
+
+        // Alquilar por 3 días = 3 XLM
+        client.rent(&renter, &50, &50, &259200);
+
+        // Verificar alquiler activo
         assert!(client.is_rented(&50, &50));
-
         let authorized = client.get_authorized_user(&50, &50);
-        assert_eq!(authorized, Some(renter));
+        assert_eq!(authorized, Some(renter.clone()));
+
+        // Verificar pagos (3% fee)
+        // Total: 30_000_000 stroops (3 XLM)
+        // Fee (3%): 900_000 stroops
+        // Owner (97%): 29_100_000 stroops
+        assert_eq!(token_client.balance(&renter), 100_000_000 - 30_000_000);
+        assert_eq!(token_client.balance(&owner), 29_100_000);
+        assert_eq!(token_client.balance(&treasury), 900_000);
+
+        // Verificar estadísticas
+        let config = client.get_config_info();
+        assert_eq!(config.total_fees_collected, 900_000);
+        assert_eq!(config.total_rental_volume, 30_000_000);
     }
 
     #[test]
@@ -506,21 +594,21 @@ mod test {
 
         let admin = Address::generate(&env);
         let pixel_contract = Address::generate(&env);
+        let treasury = Address::generate(&env);
+        let native_token = create_test_token(&env, &admin);
         let owner = Address::generate(&env);
         let renter = Address::generate(&env);
 
-        client.initialize(&admin, &pixel_contract, &500);
+        client.initialize(&admin, &pixel_contract, &treasury, &native_token);
 
-        client.list_for_rent(
-            &owner,
-            &50,
-            &50,
-            &1_000_000,
-            &86400,
-            &604800,
-        );
+        // Dar tokens al renter
+        mint_tokens(&env, &native_token, &admin, &renter, 100_000_000);
 
+        client.list_for_rent(&owner, &50, &50, &10_000_000, &86400, &604800);
         client.rent(&renter, &50, &50, &86400); // 1 día
+
+        // Verificar que está alquilado
+        assert!(client.is_rented(&50, &50));
 
         // Avanzar tiempo más allá de la expiración
         env.ledger().set_timestamp(env.ledger().timestamp() + 86401);
@@ -540,25 +628,130 @@ mod test {
 
         let admin = Address::generate(&env);
         let pixel_contract = Address::generate(&env);
+        let treasury = Address::generate(&env);
+        let native_token = create_test_token(&env, &admin);
         let owner = Address::generate(&env);
 
-        client.initialize(&admin, &pixel_contract, &500);
+        client.initialize(&admin, &pixel_contract, &treasury, &native_token);
 
         client.list_for_rent(
-            &owner,
-            &50,
-            &50,
-            &1_000_000, // 1 XLM por día
-            &86400,
-            &604800,
+            &owner, &50, &50, &10_000_000, // 1 XLM por día
+            &86400, &604800,
         );
 
         // 3 días = 3 XLM
         let price = client.calculate_rental_price(&50, &50, &259200);
-        assert_eq!(price, Some(3_000_000));
+        assert_eq!(price, Some(30_000_000));
 
         // 1.5 días se redondea a 2 días = 2 XLM
         let price_partial = client.calculate_rental_price(&50, &50, &129600);
-        assert_eq!(price_partial, Some(2_000_000));
+        assert_eq!(price_partial, Some(20_000_000));
+    }
+
+    #[test]
+    fn test_unlist() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let contract_id = env.register_contract(None, PixelGridRental);
+        let client = PixelGridRentalClient::new(&env, &contract_id);
+
+        let admin = Address::generate(&env);
+        let pixel_contract = Address::generate(&env);
+        let treasury = Address::generate(&env);
+        let native_token = create_test_token(&env, &admin);
+        let owner = Address::generate(&env);
+
+        client.initialize(&admin, &pixel_contract, &treasury, &native_token);
+
+        // Listar y luego deslistar
+        client.list_for_rent(&owner, &50, &50, &10_000_000, &86400, &604800);
+
+        let listing = client.get_listing(&50, &50);
+        assert!(listing.unwrap().active);
+
+        client.unlist(&owner, &50, &50);
+
+        let listing = client.get_listing(&50, &50);
+        assert!(!listing.unwrap().active);
+    }
+
+    #[test]
+    fn test_dispute_and_resolve() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let contract_id = env.register_contract(None, PixelGridRental);
+        let client = PixelGridRentalClient::new(&env, &contract_id);
+
+        let admin = Address::generate(&env);
+        let pixel_contract = Address::generate(&env);
+        let treasury = Address::generate(&env);
+        let native_token = create_test_token(&env, &admin);
+        let owner = Address::generate(&env);
+        let renter = Address::generate(&env);
+
+        client.initialize(&admin, &pixel_contract, &treasury, &native_token);
+
+        // Dar tokens al renter
+        mint_tokens(&env, &native_token, &admin, &renter, 100_000_000);
+
+        client.list_for_rent(&owner, &50, &50, &10_000_000, &86400, &604800);
+        client.rent(&renter, &50, &50, &86400);
+
+        // Iniciar disputa
+        client.dispute(&renter, &50, &50);
+
+        // Verificar que está en disputa
+        let rental = client.get_rental_info(&50, &50);
+        assert!(rental.is_some());
+        assert!(rental.unwrap().disputed);
+
+        // Admin resuelve a favor del renter (marcado para refund manual)
+        client.resolve_dispute(&admin, &50, &50, &true);
+
+        // Verificar que el rental fue eliminado
+        assert!(client.get_rental_info(&50, &50).is_none());
+
+        // NOTA: El refund requiere cooperación del owner (no es automático)
+        // Un sistema de escrow permitiría refunds automáticos en el futuro
+    }
+
+    #[test]
+    fn test_dispute_resolve_no_refund() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let contract_id = env.register_contract(None, PixelGridRental);
+        let client = PixelGridRentalClient::new(&env, &contract_id);
+
+        let admin = Address::generate(&env);
+        let pixel_contract = Address::generate(&env);
+        let treasury = Address::generate(&env);
+        let native_token = create_test_token(&env, &admin);
+        let owner = Address::generate(&env);
+        let renter = Address::generate(&env);
+
+        client.initialize(&admin, &pixel_contract, &treasury, &native_token);
+        mint_tokens(&env, &native_token, &admin, &renter, 100_000_000);
+
+        client.list_for_rent(&owner, &50, &50, &10_000_000, &86400, &604800);
+        client.rent(&renter, &50, &50, &86400);
+
+        // Balance del owner después de recibir el pago
+        let token_client = token::Client::new(&env, &native_token);
+        let owner_balance = token_client.balance(&owner);
+        assert_eq!(owner_balance, 9_700_000); // 97% de 10M
+
+        client.dispute(&owner, &50, &50);
+
+        // Admin resuelve a favor del owner (sin refund)
+        client.resolve_dispute(&admin, &50, &50, &false);
+
+        // Rental eliminado
+        assert!(client.get_rental_info(&50, &50).is_none());
+
+        // Owner mantiene su pago
+        assert_eq!(token_client.balance(&owner), 9_700_000);
     }
 }

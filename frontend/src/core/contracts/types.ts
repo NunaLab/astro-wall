@@ -24,8 +24,19 @@ export interface SorobanGridConfig {
   base_price: bigint; // i128 in stroops
   update_fee: bigint; // i128 in stroops
   admin: string; // Address
+  treasury: string; // Address - receives 3% fees
+  native_token: string; // Address - XLM SAC address
   rental_contract: string | null; // Option<Address>
   paused: boolean;
+  total_fees_collected: bigint; // i128 - total protocol fees
+  total_sales_volume: bigint; // i128 - total sales volume
+}
+
+/** Marketplace listing for secondary sales */
+export interface SorobanSaleListing {
+  seller: string; // Address
+  price: bigint; // i128 in stroops
+  listed_at: bigint; // u64 timestamp
 }
 
 /** Merge info for combined pixels */
@@ -59,10 +70,17 @@ export interface SorobanRentalInfo {
 export interface SorobanRentalConfig {
   admin: string;
   pixel_grid_contract: string;
-  protocol_fee_bps: number; // u32
+  treasury: string; // Address - receives 3% fees
+  native_token: string; // Address - XLM SAC
   security_deposit_bps: number; // u32
   paused: boolean;
+  total_fees_collected: bigint; // i128
+  total_rental_volume: bigint; // i128
 }
+
+// Protocol fee is constant at 3% (300 basis points)
+export const PROTOCOL_FEE_BPS = 300;
+export const BPS_DIVISOR = 10_000;
 
 // =============================================================================
 // Frontend-Friendly Types (converted for UI)
@@ -87,8 +105,22 @@ export interface GridConfig {
   basePriceXLM: number;
   updateFeeXLM: number;
   admin: string;
+  treasury: string;
+  nativeToken: string;
   rentalContract: string | null;
   paused: boolean;
+  totalFeesXLM: number;
+  totalVolumeXLM: number;
+}
+
+/** Marketplace sale listing for UI */
+export interface SaleListing {
+  pixelId: number;
+  x: number;
+  y: number;
+  seller: string;
+  priceXLM: number;
+  listedAt: Date;
 }
 
 /** Price zone information */
@@ -133,7 +165,12 @@ export type TransactionType =
   | 'list_for_rent'
   | 'unlist'
   | 'rent'
-  | 'finalize_rental';
+  | 'finalize_rental'
+  | 'dispute'
+  // Marketplace operations
+  | 'list_for_sale'
+  | 'cancel_listing'
+  | 'buy_listed';
 
 export type TransactionStatus =
   | 'pending'

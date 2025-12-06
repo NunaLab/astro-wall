@@ -4,7 +4,7 @@
 // Toast Component - Transaction Notifications
 // =============================================================================
 
-import { ReactNode, useEffect, useState } from 'react';
+import { ReactNode, useEffect, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '@/shared/utils/cn';
 
@@ -67,6 +67,15 @@ const typeStyles: Record<ToastType, { icon: ReactNode; borderColor: string }> = 
   },
 };
 
+// Client-side detection using useSyncExternalStore (recommended React pattern)
+const emptySubscribe = () => () => {};
+const getClientSnapshot = () => true;
+const getServerSnapshot = () => false;
+
+function useIsClient() {
+  return useSyncExternalStore(emptySubscribe, getClientSnapshot, getServerSnapshot);
+}
+
 export function Toast({
   type = 'info',
   title,
@@ -76,11 +85,7 @@ export function Toast({
   duration,
   action,
 }: ToastProps) {
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const isClient = useIsClient();
 
   // Auto dismiss
   useEffect(() => {
@@ -90,12 +95,12 @@ export function Toast({
     return () => clearTimeout(timer);
   }, [isVisible, duration, onClose]);
 
-  if (!mounted) return null;
-
   const { icon, borderColor } = typeStyles[type];
 
   const toastContent = (
     <div
+      role="alert"
+      aria-live="polite"
       className={cn(
         'fixed bottom-4 right-4',
         'z-[var(--z-toast)]',
@@ -140,6 +145,7 @@ export function Toast({
         {onClose && type !== 'loading' && (
           <button
             onClick={onClose}
+            aria-label="Close notification"
             className={cn(
               'flex-shrink-0',
               'p-1',
@@ -157,6 +163,11 @@ export function Toast({
       </div>
     </div>
   );
+
+  // Render without portal during SSR, with portal on client
+  if (!isClient) {
+    return toastContent;
+  }
 
   return createPortal(toastContent, document.body);
 }

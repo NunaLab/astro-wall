@@ -295,11 +295,15 @@ class RentalServiceClass {
 
   /**
    * Get rental contract configuration
+   * Note: Protocol fee is now constant at 3% (300 bps)
    */
   async getConfig(): Promise<{
     protocolFeeBps: number;
     securityDepositBps: number;
     paused: boolean;
+    treasury: string;
+    totalFeesCollected: bigint;
+    totalRentalVolume: bigint;
   } | null> {
     if (!this.isEnabled()) return null;
 
@@ -313,9 +317,12 @@ class RentalServiceClass {
     }
 
     return {
-      protocolFeeBps: result.result.protocol_fee_bps,
+      protocolFeeBps: 300, // Constant 3% fee - not configurable
       securityDepositBps: result.result.security_deposit_bps,
       paused: result.result.paused,
+      treasury: result.result.treasury,
+      totalFeesCollected: result.result.total_fees_collected,
+      totalRentalVolume: result.result.total_rental_volume,
     };
   }
 }

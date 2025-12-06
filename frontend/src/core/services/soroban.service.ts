@@ -12,10 +12,13 @@ import {
   Address,
   Account,
 } from '@stellar/stellar-sdk';
-import { signTransaction } from '@stellar/freighter-api';
+import { getWalletKit } from '../config/wallet-kit';
 import { env } from '../config/env';
 import { getNetworkConfig } from '../config/networks';
 import { DEFAULT_TX_FEE, TX_TIMEOUT_SECONDS } from '../config/constants';
+
+// Type for transaction signing function
+export type SignTransactionFn = (xdr: string) => Promise<string>;
 
 // =============================================================================
 // Types
@@ -46,9 +49,31 @@ class SorobanServiceClass {
   private rpcServer: rpc.Server;
   private networkConfig: ReturnType<typeof getNetworkConfig>;
 
+  // Cache for simulation results (read-only calls)
+  private responseCache = new Map<string, { data: unknown; expiry: number }>();
+  private readonly CACHE_TTL_MS = 30000; // 30 seconds cache
+
+  // Pending requests deduplication (prevents duplicate simultaneous calls)
+  private pendingRequests = new Map<string, Promise<SimulationResult<unknown>>>();
+
   constructor() {
     this.networkConfig = getNetworkConfig(env.STELLAR_NETWORK);
     this.rpcServer = new rpc.Server(this.networkConfig.rpcUrl);
+  }
+
+  /**
+   * Clear the simulation cache
+   */
+  clearCache(): void {
+    this.responseCache.clear();
+  }
+
+  /**
+   * Get cache key for a simulation call
+   */
+  private getCacheKey(contractId: string, method: string, args: xdr.ScVal[]): string {
+    const argsHash = args.map(a => a.toXDR('base64')).join(':');
+    return `${contractId}:${method}:${argsHash}`;
   }
 
   /**
@@ -81,15 +106,60 @@ class SorobanServiceClass {
 
   /**
    * Simulate a contract call (read-only, no signing required)
+   * Includes caching and request deduplication for performance
    */
   async simulateCall<T>(
     contractId: string,
     method: string,
     args: xdr.ScVal[] = [],
-    sourceAccount?: string
+    sourceAccount?: string,
+    options: { skipCache?: boolean } = {}
   ): Promise<SimulationResult<T>> {
+    console.log(`[Soroban] simulateCall: ${method} on contract ${contractId.slice(0, 8)}...`);
+    const cacheKey = this.getCacheKey(contractId, method, args);
+    console.log(`[Soroban] Cache key: ${cacheKey.slice(0, 50)}...`);
+
+    // Check cache first (unless skipCache is true)
+    if (!options.skipCache) {
+      const cached = this.responseCache.get(cacheKey);
+      if (cached && Date.now() < cached.expiry) {
+        return { success: true, result: cached.data as T };
+      }
+    }
+
+    // Check for pending duplicate request
+    const pending = this.pendingRequests.get(cacheKey);
+    if (pending) {
+      return pending as Promise<SimulationResult<T>>;
+    }
+
+    // Create the actual request
+    const requestPromise = this._doSimulateCall<T>(contractId, method, args, sourceAccount, cacheKey);
+
+    // Store as pending to deduplicate concurrent calls
+    this.pendingRequests.set(cacheKey, requestPromise as Promise<SimulationResult<unknown>>);
+
+    try {
+      return await requestPromise;
+    } finally {
+      this.pendingRequests.delete(cacheKey);
+    }
+  }
+
+  /**
+   * Internal simulation implementation
+   */
+  private async _doSimulateCall<T>(
+    contractId: string,
+    method: string,
+    args: xdr.ScVal[],
+    sourceAccount: string | undefined,
+    cacheKey: string
+  ): Promise<SimulationResult<T>> {
+    console.log(`[Soroban] _doSimulateCall starting for ${method}...`);
     try {
       const contract = this.getContract(contractId);
+      console.log(`[Soroban] Contract instance created`);
 
       // Use a dummy source for simulations if not provided
       const source = sourceAccount || 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
@@ -105,9 +175,12 @@ class SorobanServiceClass {
         .setTimeout(TX_TIMEOUT_SECONDS)
         .build();
 
+      console.log(`[Soroban] Sending simulation request...`);
       const simulation = await this.rpcServer.simulateTransaction(tx);
+      console.log(`[Soroban] Simulation response received`);
 
       if (rpc.Api.isSimulationError(simulation)) {
+        console.error(`[Soroban] Simulation error:`, simulation.error);
         return {
           success: false,
           error: simulation.error,
@@ -124,9 +197,20 @@ class SorobanServiceClass {
               memBytes: Number(simAny.cost.memBytes),
             }
           : undefined;
+
+        const nativeResult = result ? (scValToNative(result) as T) : undefined;
+
+        // Cache successful results
+        if (nativeResult !== undefined) {
+          this.responseCache.set(cacheKey, {
+            data: nativeResult,
+            expiry: Date.now() + this.CACHE_TTL_MS,
+          });
+        }
+
         return {
           success: true,
-          result: result ? (scValToNative(result) as T) : undefined,
+          result: nativeResult,
           cost,
         };
       }
@@ -142,7 +226,8 @@ class SorobanServiceClass {
   }
 
   /**
-   * Execute a transaction signed with Freighter
+   * Execute a transaction signed with the connected wallet
+   * Uses Stellar Wallet Kit for multi-wallet support
    */
   async executeTransaction<T>(
     contractId: string,
@@ -173,22 +258,20 @@ class SorobanServiceClass {
       // Prepare transaction with footprint
       tx = rpc.assembleTransaction(tx, simulation).build();
 
-      // Sign with Freighter
-      const signResult = await signTransaction(tx.toXDR(), {
+      // Sign with Stellar Wallet Kit (supports multiple wallets)
+      const kit = getWalletKit();
+      const { signedTxXdr } = await kit.signTransaction(tx.toXDR(), {
         networkPassphrase: this.networkConfig.networkPassphrase,
+        address: sourceAccount,
       });
 
-      if (signResult.error) {
-        return { success: false, error: signResult.error };
-      }
-
-      if (!signResult.signedTxXdr) {
+      if (!signedTxXdr) {
         return { success: false, error: 'No signed transaction returned' };
       }
 
       // Parse signed transaction
       const signedTx = TransactionBuilder.fromXDR(
-        signResult.signedTxXdr,
+        signedTxXdr,
         this.networkConfig.networkPassphrase
       );
 

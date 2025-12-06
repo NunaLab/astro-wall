@@ -1,0 +1,158 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  NEXT_PUBLIC_STELLAR_NETWORK: testnet
+  NEXT_PUBLIC_STELLAR_RPC_URL: https://soroban-testnet.stellar.org
+  NEXT_PUBLIC_STELLAR_HORIZON_URL: https://horizon-testnet.stellar.org
+  NEXT_PUBLIC_PIXEL_GRID_CORE_CONTRACT_ID: CAYGGLFB7A2MBGZ7D4OU5SZWWKN6WMR4K2ARQMWLQLPX7Z6OZTOQO2U2
+  NEXT_PUBLIC_PIXEL_GRID_RENTAL_CONTRACT_ID: CDBTB7W4LLLJCBKFQ6BSAKQVG3QOHU6D55TEWQXVGSPEWRLMWF3V4GMG
+
+jobs:
+  # Contract validation
+  contracts:
+    name: Contracts
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./contracts
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-action@stable
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            contracts/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('contracts/**/Cargo.lock') }}
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Run Clippy
+        run: cargo clippy -- -D warnings
+
+      - name: Run tests
+        run: cargo test
+
+      - name: Build WASM
+        run: cargo build --release --target wasm32-unknown-unknown
+
+  # Frontend validation
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run linter
+        run: npm run lint
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Security audit
+        run: npm audit --audit-level=high
+        continue-on-error: true
+
+      - name: Build
+        run: npm run build
+
+  # Type synchronization check
+  type-sync:
+    name: Type Synchronization
+    runs-on: ubuntu-latest
+    needs: [contracts, frontend]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check contract types exist
+        run: |
+          echo "Checking TypeScript types file exists..."
+          if [ ! -f "frontend/src/core/contracts/types.ts" ]; then
+            echo "ERROR: types.ts not found!"
+            exit 1
+          fi
+          echo "Types file found."
+
+      - name: Check for PixelData interface
+        run: |
+          if ! grep -q "interface PixelData" frontend/src/core/contracts/types.ts; then
+            echo "ERROR: PixelData interface not found in types.ts"
+            exit 1
+          fi
+          echo "PixelData interface found."
+
+      - name: Check for GridConfig interface
+        run: |
+          if ! grep -q "interface GridConfig" frontend/src/core/contracts/types.ts; then
+            echo "ERROR: GridConfig interface not found in types.ts"
+            exit 1
+          fi
+          echo "GridConfig interface found."
+
+      - name: Verify bigint usage for prices
+        run: |
+          if grep -q "price: number" frontend/src/core/contracts/types.ts; then
+            echo "ERROR: 'price' should use bigint, not number!"
+            exit 1
+          fi
+          echo "Price types using bigint correctly."
+
+  # Security scan
+  security:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    needs: [contracts, frontend]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for secrets in code
+        run: |
+          # Check for potential secret patterns
+          if grep -rE "(PRIVATE_KEY|SECRET_KEY|password\s*=\s*['\"][^'\"]+['\"])" --include="*.ts" --include="*.tsx" --include="*.rs" .; then
+            echo "WARNING: Potential secrets found in code!"
+            exit 1
+          fi
+          echo "No hardcoded secrets detected."
+
+      - name: Check .env files not committed
+        run: |
+          if [ -f ".env" ] || [ -f ".env.local" ] || [ -f "frontend/.env.local" ]; then
+            echo "ERROR: .env files should not be committed!"
+            exit 1
+          fi
+          echo "No .env files in repository."

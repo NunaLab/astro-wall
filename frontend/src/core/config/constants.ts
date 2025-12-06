@@ -9,7 +9,8 @@ export const TX_TIMEOUT_SECONDS = 300; // 5 minutes
 
 // Grid
 export const CHUNK_SIZE = 16; // 16x16 pixels per chunk
-export const DEFAULT_PIXEL_COLOR = 0x1a1a2e; // Dark blue (unowned)
+export const DEFAULT_PIXEL_COLOR = 0x252538; // Slightly lighter dark blue-purple (unowned) - visible on dark background
+export const PURCHASED_DEFAULT_COLOR = 0x4a4a6a; // Brighter purple for newly purchased pixels without color
 export const PIXEL_SIZE_BASE = 10; // Base pixel size in canvas
 
 // Canvas
