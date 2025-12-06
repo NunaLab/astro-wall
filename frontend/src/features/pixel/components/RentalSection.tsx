@@ -40,6 +40,12 @@ export function RentalSection({
   const [pricePerDay, setPricePerDay] = useState('1');
   const [minDays, setMinDays] = useState('1');
   const [maxDays, setMaxDays] = useState('30');
+  const [formError, setFormError] = useState<string | null>(null);
+
+  // Validation constants
+  const MAX_PRICE_PER_DAY = 1000; // 1000 XLM max per day
+  const MAX_RENTAL_DAYS = 365; // 1 year max
+  const MIN_PRICE_PER_DAY = 0.01; // 0.01 XLM min
 
   // Rent form state
   const [showRentForm, setShowRentForm] = useState(false);
@@ -96,12 +102,35 @@ export function RentalSection({
   // Handle list for rent
   const handleList = useCallback(async () => {
     if (!walletAddress) return;
+    setFormError(null);
 
     const price = parseFloat(pricePerDay);
     const min = parseInt(minDays, 10);
     const max = parseInt(maxDays, 10);
 
-    if (isNaN(price) || price <= 0 || isNaN(min) || min <= 0 || isNaN(max) || max < min) {
+    // Comprehensive validation with user-friendly errors
+    if (isNaN(price)) {
+      setFormError('Please enter a valid price');
+      return;
+    }
+    if (price < MIN_PRICE_PER_DAY) {
+      setFormError(`Minimum price is ${MIN_PRICE_PER_DAY} XLM/day`);
+      return;
+    }
+    if (price > MAX_PRICE_PER_DAY) {
+      setFormError(`Maximum price is ${MAX_PRICE_PER_DAY} XLM/day`);
+      return;
+    }
+    if (isNaN(min) || min < 1) {
+      setFormError('Minimum days must be at least 1');
+      return;
+    }
+    if (isNaN(max) || max < min) {
+      setFormError('Maximum days must be >= minimum days');
+      return;
+    }
+    if (max > MAX_RENTAL_DAYS) {
+      setFormError(`Maximum rental period is ${MAX_RENTAL_DAYS} days`);
       return;
     }
 
@@ -300,15 +329,22 @@ export function RentalSection({
             </Button>
           ) : showListForm ? (
             <div className="space-y-3">
+              {/* Error display */}
+              {formError && (
+                <div className="p-2 rounded-[var(--radius-md)] bg-[var(--color-error)]/10 border border-[var(--color-error)]/30">
+                  <p className="text-xs text-[var(--color-error)]">{formError}</p>
+                </div>
+              )}
               <div>
                 <label className="block text-xs text-[var(--color-text-muted)] mb-1">
-                  Price per day (XLM)
+                  Price per day (XLM) <span className="text-[var(--color-text-muted)]">(max {MAX_PRICE_PER_DAY})</span>
                 </label>
                 <input
                   type="number"
                   value={pricePerDay}
-                  onChange={(e) => setPricePerDay(e.target.value)}
-                  min="0.01"
+                  onChange={(e) => { setPricePerDay(e.target.value); setFormError(null); }}
+                  min={MIN_PRICE_PER_DAY}
+                  max={MAX_PRICE_PER_DAY}
                   step="0.01"
                   className="w-full px-3 py-2 rounded-[var(--radius-md)] bg-[var(--color-surface-elevated)] border border-[var(--color-border)] text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:border-transparent"
                 />
@@ -321,20 +357,22 @@ export function RentalSection({
                   <input
                     type="number"
                     value={minDays}
-                    onChange={(e) => setMinDays(e.target.value)}
+                    onChange={(e) => { setMinDays(e.target.value); setFormError(null); }}
                     min="1"
+                    max={MAX_RENTAL_DAYS}
                     className="w-full px-3 py-2 rounded-[var(--radius-md)] bg-[var(--color-surface-elevated)] border border-[var(--color-border)] text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:border-transparent"
                   />
                 </div>
                 <div>
                   <label className="block text-xs text-[var(--color-text-muted)] mb-1">
-                    Max days
+                    Max days <span className="text-[var(--color-text-muted)]">(≤{MAX_RENTAL_DAYS})</span>
                   </label>
                   <input
                     type="number"
                     value={maxDays}
-                    onChange={(e) => setMaxDays(e.target.value)}
+                    onChange={(e) => { setMaxDays(e.target.value); setFormError(null); }}
                     min="1"
+                    max={MAX_RENTAL_DAYS}
                     className="w-full px-3 py-2 rounded-[var(--radius-md)] bg-[var(--color-surface-elevated)] border border-[var(--color-border)] text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:border-transparent"
                   />
                 </div>

@@ -281,6 +281,11 @@ class SorobanServiceClass {
       // Wait for confirmation
       const result = await this.waitForTransaction(sendResponse.hash);
 
+      // Clear cache after successful transaction to avoid stale data
+      if (result.success) {
+        this.clearCache();
+      }
+
       return {
         success: result.success,
         txHash: sendResponse.hash,

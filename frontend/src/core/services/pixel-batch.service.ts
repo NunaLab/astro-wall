@@ -82,8 +82,9 @@ class PixelBatchServiceClass {
       this.allPixelsLoaded = true;
       _onProgress?.(pixels.size, pixels.size);
       return pixels;
-    } catch {
-      // Return cached data if available
+    } catch (error) {
+      // Log error but return cached data as fallback
+      console.warn('[PixelBatch] Failed to load pixels from API, using cached data:', error);
       return new Map(this.memoryCache);
     }
   }

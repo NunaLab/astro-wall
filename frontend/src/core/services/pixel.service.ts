@@ -448,30 +448,30 @@ class PixelServiceClass {
       // Falls through to batched loading below
     }
 
-    // Small viewport: Load all in parallel (fast)
+    // Small viewport: Load with limited concurrency (max 50 parallel requests)
     if (totalPixels <= SMALL_VIEWPORT_LIMIT) {
-      const promises: Promise<void>[] = [];
+      const MAX_CONCURRENT = 50; // Limit concurrent RPC calls
+      const allCoords: Array<{ x: number; y: number }> = [];
 
       for (let y = startY; y <= endY; y++) {
         for (let x = startX; x <= endX; x++) {
-          promises.push(
-            this.getPixel(x, y).then((pixel) => {
-              // Cache ALL pixels that exist (have been purchased)
-              // The contract returns null for unpurchased pixels
-              if (pixel) {
-                pixels.set(`${x},${y}`, pixel);
-                // Debug log for purchased pixels
-                if (pixel.owner) {
-                  console.debug(`[Pixel] Loaded owned pixel at (${x},${y}) owner=${pixel.owner.slice(0,8)}...`);
-                }
-              }
-            })
-          );
+          allCoords.push({ x, y });
         }
       }
 
-      await Promise.all(promises);
-      console.log(`[Pixel] Loaded ${pixels.size} purchased pixels in small viewport`);
+      // Process in chunks with limited concurrency
+      for (let i = 0; i < allCoords.length; i += MAX_CONCURRENT) {
+        const chunk = allCoords.slice(i, i + MAX_CONCURRENT);
+        const chunkPromises = chunk.map(({ x, y }) =>
+          this.getPixel(x, y).then((pixel) => {
+            if (pixel) {
+              pixels.set(`${x},${y}`, pixel);
+            }
+          })
+        );
+        await Promise.all(chunkPromises);
+      }
+
       return pixels;
     }
 

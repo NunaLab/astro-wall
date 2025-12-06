@@ -138,7 +138,10 @@ class ImageProcessingServiceClass {
     transparencyThreshold: number
   ): ProcessedImage {
     const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d')!;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas 2D context not available - browser may not support canvas');
+    }
 
     // Calculate actual dimensions
     let actualWidth = targetWidth;
@@ -187,7 +190,10 @@ class ImageProcessingServiceClass {
     startY: number,
     transparencyThreshold: number
   ): ProcessedImage {
-    const ctx = canvas.getContext('2d')!;
+    const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | null;
+    if (!ctx) {
+      throw new Error('Canvas 2D context not available');
+    }
     const imageData = ctx.getImageData(0, 0, width, height);
     const data = imageData.data;
 
@@ -230,7 +236,10 @@ class ImageProcessingServiceClass {
    */
   private cropImage(img: HTMLImageElement, crop: CropArea): HTMLCanvasElement {
     const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d')!;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas 2D context not available');
+    }
 
     canvas.width = crop.width;
     canvas.height = crop.height;
@@ -256,19 +265,27 @@ class ImageProcessingServiceClass {
       const img = new Image();
 
       img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const ctx = canvas.getContext('2d')!;
+        try {
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error('Canvas 2D context not available'));
+            return;
+          }
 
-        canvas.width = targetWidth;
-        canvas.height = targetHeight;
+          canvas.width = targetWidth;
+          canvas.height = targetHeight;
 
-        // Disable smoothing for pixel art look
-        ctx.imageSmoothingEnabled = false;
+          // Disable smoothing for pixel art look
+          ctx.imageSmoothingEnabled = false;
 
-        // Draw resized image
-        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+          // Draw resized image
+          ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
 
-        resolve(canvas.toDataURL('image/png'));
+          resolve(canvas.toDataURL('image/png'));
+        } catch (error) {
+          reject(error);
+        }
       };
 
       img.onerror = () => reject(new Error('Failed to generate preview'));
