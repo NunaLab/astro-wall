@@ -26,7 +26,7 @@ import {
   ZONE_STANDARD_MULTIPLIER,
   ZONE_EXTERIOR_MULTIPLIER,
 } from '@/core/config/constants';
-import type { PriceZone } from '@/core/contracts/types';
+import type { PriceZone, SelectionMode, AreaSelection } from '@/core/contracts/types';
 import { cn } from '@/shared/utils/cn';
 
 // =============================================================================
@@ -97,7 +97,14 @@ export function PixelCanvas() {
   const animationRef = useRef<number | null>(null);
   const inertiaRef = useRef<number | null>(null);
 
-  const { state: pixelState, selectPixel, loadPixelsInRange } = usePixels();
+  const {
+    state: pixelState,
+    selectPixel,
+    loadPixelsInRange,
+    setSelectionMode,
+    selectArea,
+    deselectArea,
+  } = usePixels();
 
   // Canvas state
   const [canvasState, setCanvasState] = useState<CanvasState>({
@@ -114,6 +121,11 @@ export function PixelCanvas() {
   const [hoveredPixel, setHoveredPixel] = useState<{ x: number; y: number } | null>(null);
   const [isSpacePressed, setIsSpacePressed] = useState(false);
   const [showZones, setShowZones] = useState(true); // Show zones by default
+
+  // Area selection state (for marquee)
+  const [areaSelecting, setAreaSelecting] = useState(false);
+  const [areaStart, setAreaStart] = useState<{ x: number; y: number } | null>(null);
+  const [areaEnd, setAreaEnd] = useState<{ x: number; y: number } | null>(null);
 
   // Velocity tracking for inertia
   const velocityRef = useRef<VelocityState>({
@@ -135,7 +147,7 @@ export function PixelCanvas() {
   const touchStartTimeRef = useRef<number>(0);
   const touchStartPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  const { gridConfig, pixels, selectedPixel } = pixelState;
+  const { gridConfig, pixels, selectedPixel, selectionMode, selectedArea } = pixelState;
   const { zoom, offsetX, offsetY } = canvasState;
 
   // Calculate pixel size based on zoom
@@ -402,8 +414,8 @@ export function PixelCanvas() {
       ctx.strokeRect(hx + 0.5, hy + 0.5, hs - 1, hs - 1);
     }
 
-    // Selected pixel - animated border
-    if (selectedPixel) {
+    // Selected pixel - animated border (single mode)
+    if (selectedPixel && selectionMode === 'single') {
       const sx = Math.floor(selectedPixel.x * pixelSize + offsetX);
       const sy = Math.floor(selectedPixel.y * pixelSize + offsetY);
       const ss = Math.ceil(pixelSize);
@@ -421,7 +433,79 @@ export function PixelCanvas() {
       ctx.lineWidth = 1;
       ctx.strokeRect(sx + 2, sy + 2, ss - 4, ss - 4);
     }
-  }, [gridConfig, pixels, selectedPixel, hoveredPixel, zoom, offsetX, offsetY, pixelSize, isDragging, showZones, getZoneBounds]);
+
+    // Selected area - permanent selection (area mode)
+    if (selectedArea && selectionMode === 'area') {
+      const minX = Math.min(selectedArea.startX, selectedArea.endX);
+      const minY = Math.min(selectedArea.startY, selectedArea.endY);
+      const maxX = Math.max(selectedArea.startX, selectedArea.endX);
+      const maxY = Math.max(selectedArea.startY, selectedArea.endY);
+
+      const areaScreenX = Math.floor(minX * pixelSize + offsetX);
+      const areaScreenY = Math.floor(minY * pixelSize + offsetY);
+      const areaWidth = (maxX - minX + 1) * pixelSize;
+      const areaHeight = (maxY - minY + 1) * pixelSize;
+
+      // Fill with semi-transparent green
+      ctx.fillStyle = 'rgba(34, 197, 94, 0.2)';
+      ctx.fillRect(areaScreenX, areaScreenY, areaWidth, areaHeight);
+
+      // Glow border
+      ctx.shadowColor = '#22C55E';
+      ctx.shadowBlur = 10;
+      ctx.strokeStyle = '#22C55E';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(areaScreenX, areaScreenY, areaWidth, areaHeight);
+      ctx.shadowBlur = 0;
+
+      // Dashed inner border
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(areaScreenX + 3, areaScreenY + 3, areaWidth - 6, areaHeight - 6);
+      ctx.setLineDash([]);
+    }
+
+    // Marquee selection in progress (while dragging)
+    if (areaSelecting && areaStart && areaEnd) {
+      const minX = Math.min(areaStart.x, areaEnd.x);
+      const minY = Math.min(areaStart.y, areaEnd.y);
+      const maxX = Math.max(areaStart.x, areaEnd.x);
+      const maxY = Math.max(areaStart.y, areaEnd.y);
+
+      const marqueeX = Math.floor(minX * pixelSize + offsetX);
+      const marqueeY = Math.floor(minY * pixelSize + offsetY);
+      const marqueeW = (maxX - minX + 1) * pixelSize;
+      const marqueeH = (maxY - minY + 1) * pixelSize;
+
+      // Semi-transparent blue fill
+      ctx.fillStyle = 'rgba(88, 101, 242, 0.25)';
+      ctx.fillRect(marqueeX, marqueeY, marqueeW, marqueeH);
+
+      // Blue border with animation effect
+      ctx.strokeStyle = '#5865F2';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 4]);
+      ctx.strokeRect(marqueeX, marqueeY, marqueeW, marqueeH);
+      ctx.setLineDash([]);
+
+      // Size indicator
+      const pixelCount = (maxX - minX + 1) * (maxY - minY + 1);
+      if (zoom >= 2) {
+        ctx.font = 'bold 12px Inter, sans-serif';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.shadowColor = '#000000';
+        ctx.shadowBlur = 4;
+        ctx.fillText(
+          `${maxX - minX + 1} × ${maxY - minY + 1} (${pixelCount}px)`,
+          marqueeX + marqueeW / 2,
+          marqueeY + marqueeH / 2
+        );
+        ctx.shadowBlur = 0;
+      }
+    }
+  }, [gridConfig, pixels, selectedPixel, selectedArea, selectionMode, hoveredPixel, zoom, offsetX, offsetY, pixelSize, isDragging, showZones, getZoneBounds, areaSelecting, areaStart, areaEnd]);
 
   // =============================================================================
   // Resize Handling
@@ -677,22 +761,40 @@ export function PixelCanvas() {
     const pointerCount = pointersRef.current.size;
 
     if (pointerCount === 1) {
-      // Single touch/click - prepare for pan or tap
+      // Single touch/click
       stopInertia();
-      setIsDragging(true);
-      setHasDragged(false);
-      setMouseDownPos({ x: e.clientX, y: e.clientY });
-      setDragStart({ x: e.clientX - offsetX, y: e.clientY - offsetY });
 
-      velocityRef.current = {
-        vx: 0,
-        vy: 0,
-        lastTime: performance.now(),
-        lastX: e.clientX,
-        lastY: e.clientY,
-      };
+      // Check if we're in area selection mode
+      if (selectionMode === 'area') {
+        // Start area selection
+        const gridPos = screenToGrid(e.clientX, e.clientY);
+        if (gridPos) {
+          setAreaSelecting(true);
+          setAreaStart(gridPos);
+          setAreaEnd(gridPos);
+          setHasDragged(false);
+        }
+      } else {
+        // Normal pan/tap mode
+        setIsDragging(true);
+        setHasDragged(false);
+        setMouseDownPos({ x: e.clientX, y: e.clientY });
+        setDragStart({ x: e.clientX - offsetX, y: e.clientY - offsetY });
+
+        velocityRef.current = {
+          vx: 0,
+          vy: 0,
+          lastTime: performance.now(),
+          lastX: e.clientX,
+          lastY: e.clientY,
+        };
+      }
     } else if (pointerCount === 2) {
-      // Two pointers - start pinch zoom
+      // Two pointers - start pinch zoom (cancel area selection if active)
+      setAreaSelecting(false);
+      setAreaStart(null);
+      setAreaEnd(null);
+
       const pointers = Array.from(pointersRef.current.values());
       const distance = getPointerDistance(pointers[0], pointers[1]);
       const center = getPointerCenter(pointers[0], pointers[1]);
@@ -705,7 +807,7 @@ export function PixelCanvas() {
       setIsDragging(false);
       setHasDragged(true); // Prevent tap on release
     }
-  }, [offsetX, offsetY, zoom, stopInertia, getPointerDistance, getPointerCenter]);
+  }, [offsetX, offsetY, zoom, stopInertia, getPointerDistance, getPointerCenter, selectionMode, screenToGrid]);
 
   const handlePointerMove = useCallback((e: ReactPointerEvent) => {
     // Update this pointer's position
@@ -753,6 +855,19 @@ export function PixelCanvas() {
           pinchCenterRef.current = currentCenter;
         }
       }
+    } else if (pointerCount === 1 && areaSelecting) {
+      // Area selection mode - update end point
+      const gridPos = screenToGrid(e.clientX, e.clientY);
+      if (gridPos) {
+        setAreaEnd(gridPos);
+        setHoveredPixel(gridPos);
+
+        const dx = Math.abs(e.clientX - touchStartPosRef.current.x);
+        const dy = Math.abs(e.clientY - touchStartPosRef.current.y);
+        if (dx > DRAG_THRESHOLD || dy > DRAG_THRESHOLD) {
+          setHasDragged(true);
+        }
+      }
     } else if (pointerCount === 1 && isDragging) {
       // Single touch pan - use existing mouse move logic
       const gridPos = screenToGrid(e.clientX, e.clientY);
@@ -786,12 +901,12 @@ export function PixelCanvas() {
         offsetX: clamped.x,
         offsetY: clamped.y,
       }));
-    } else if (!isDragging && pointerCount === 0) {
+    } else if (!isDragging && !areaSelecting && pointerCount === 0) {
       // Just hovering (mouse only)
       const gridPos = screenToGrid(e.clientX, e.clientY);
       setHoveredPixel(gridPos);
     }
-  }, [isDragging, dragStart, mouseDownPos, zoom, offsetX, offsetY, screenToGrid, clampOffset, getPointerDistance, getPointerCenter]);
+  }, [isDragging, areaSelecting, dragStart, mouseDownPos, zoom, offsetX, offsetY, screenToGrid, clampOffset, getPointerDistance, getPointerCenter]);
 
   const handlePointerUp = useCallback((e: ReactPointerEvent) => {
     // Release pointer capture
@@ -809,13 +924,28 @@ export function PixelCanvas() {
       const dy = Math.abs(e.clientY - touchStartPosRef.current.y);
       const isTap = touchDuration < TAP_THRESHOLD_MS && dx < TAP_DISTANCE_THRESHOLD && dy < TAP_DISTANCE_THRESHOLD;
 
-      if (isTap && !hasDragged) {
-        // It's a tap - select pixel
+      // Handle area selection completion
+      if (areaSelecting && areaStart && areaEnd) {
+        // Finalize area selection
+        if (hasDragged) {
+          // User dragged - create proper area selection
+          selectArea(areaStart.x, areaStart.y, areaEnd.x, areaEnd.y);
+        } else if (isTap) {
+          // User just tapped - single pixel in area mode
+          selectArea(areaStart.x, areaStart.y, areaStart.x, areaStart.y);
+        }
+
+        // Reset local area selection state
+        setAreaSelecting(false);
+        setAreaStart(null);
+        setAreaEnd(null);
+      } else if (isTap && !hasDragged && selectionMode === 'single') {
+        // It's a tap in single mode - select pixel
         const gridPos = screenToGrid(e.clientX, e.clientY);
         if (gridPos) {
           selectPixel(gridPos.x, gridPos.y);
         }
-      } else if (hasDragged) {
+      } else if (hasDragged && !areaSelecting) {
         startInertia();
       }
 
@@ -824,11 +954,16 @@ export function PixelCanvas() {
       initialPinchDistanceRef.current = 0;
     } else if (pointerCount === 1) {
       // One pointer remaining after pinch - restart single touch mode
+      // Cancel any area selection in progress
+      setAreaSelecting(false);
+      setAreaStart(null);
+      setAreaEnd(null);
+
       const remainingPointer = Array.from(pointersRef.current.values())[0];
       setDragStart({ x: remainingPointer.x - offsetX, y: remainingPointer.y - offsetY });
       initialPinchDistanceRef.current = 0;
     }
-  }, [hasDragged, offsetX, offsetY, screenToGrid, selectPixel, startInertia]);
+  }, [hasDragged, offsetX, offsetY, screenToGrid, selectPixel, selectArea, startInertia, areaSelecting, areaStart, areaEnd, selectionMode]);
 
   const handlePointerCancel = useCallback((e: ReactPointerEvent) => {
     // Clean up on cancel
@@ -836,6 +971,9 @@ export function PixelCanvas() {
     if (pointersRef.current.size === 0) {
       setIsDragging(false);
       setHasDragged(false);
+      setAreaSelecting(false);
+      setAreaStart(null);
+      setAreaEnd(null);
       initialPinchDistanceRef.current = 0;
     }
   }, []);
@@ -977,9 +1115,21 @@ export function PixelCanvas() {
   const getCursor = () => {
     if (isSpacePressed) return 'grab';
     if (isDragging) return 'grabbing';
+    if (areaSelecting) return 'crosshair';
+    if (selectionMode === 'area') return 'crosshair';
     if (hoveredPixel) return 'pointer';
     return 'crosshair';
   };
+
+  // Toggle selection mode handler
+  const handleToggleSelectionMode = useCallback(() => {
+    const newMode = selectionMode === 'single' ? 'area' : 'single';
+    setSelectionMode(newMode);
+    // Clear any existing selections when switching modes
+    if (newMode === 'single') {
+      deselectArea();
+    }
+  }, [selectionMode, setSelectionMode, deselectArea]);
 
   // =============================================================================
   // Render
@@ -1176,13 +1326,50 @@ export function PixelCanvas() {
           </button>
         </div>
 
+        {/* Selection mode toggle */}
+        <button
+          onClick={handleToggleSelectionMode}
+          aria-label={selectionMode === 'single' ? 'Switch to area selection' : 'Switch to single pixel selection'}
+          aria-pressed={selectionMode === 'area'}
+          className={cn(
+            'mt-2 px-3 py-2 sm:px-2 sm:py-1.5',
+            'min-h-[44px] sm:min-h-0',
+            'bg-[var(--color-surface)]/90 backdrop-blur-sm',
+            'border border-[var(--color-border)]',
+            'rounded-[var(--radius-md)]',
+            'text-sm sm:text-xs text-[var(--color-text-secondary)]',
+            'flex items-center gap-1.5 justify-center',
+            selectionMode === 'area' && 'border-[#5865F2] text-[#5865F2] bg-[#5865F2]/10',
+            'hover:bg-[var(--color-accent)] hover:text-[var(--color-text-inverse)]',
+            'active:scale-95',
+            'transition-all duration-150'
+          )}
+          title={selectionMode === 'single' ? 'Click to enable area selection mode' : 'Click to return to single pixel mode'}
+        >
+          {selectionMode === 'area' ? (
+            <>
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 5a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM14 5a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1V5zM4 15a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H5a1 1 0 01-1-1v-4zM14 15a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z" />
+              </svg>
+              <span>Area</span>
+            </>
+          ) : (
+            <>
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122" />
+              </svg>
+              <span>Single</span>
+            </>
+          )}
+        </button>
+
         {/* Zone toggle - larger touch target on mobile */}
         <button
           onClick={() => setShowZones(!showZones)}
           aria-label={showZones ? 'Hide price zones' : 'Show price zones'}
           aria-pressed={showZones}
           className={cn(
-            'mt-2 px-3 py-2 sm:px-2 sm:py-1.5',
+            'px-3 py-2 sm:px-2 sm:py-1.5',
             'min-h-[44px] sm:min-h-0', // Minimum touch target on mobile
             'bg-[var(--color-surface)]/90 backdrop-blur-sm',
             'border border-[var(--color-border)]',

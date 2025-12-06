@@ -16,7 +16,24 @@ import React, {
 import { pixelService } from '../services/pixel.service';
 import { pixelBatchService } from '../services/pixel-batch.service';
 import { pixelSyncService } from '../services/pixel-sync.service';
-import type { Pixel, GridConfig, PixelPrice, SelectedPixel } from '../contracts/types';
+import type {
+  Pixel,
+  GridConfig,
+  PixelPrice,
+  SelectedPixel,
+  SelectionMode,
+  AreaSelection,
+  NormalizedArea,
+  AreaPrice,
+  PriceZone,
+} from '../contracts/types';
+import {
+  ZONE_PREMIUM_THRESHOLD,
+  ZONE_STANDARD_THRESHOLD,
+  ZONE_PREMIUM_MULTIPLIER,
+  ZONE_STANDARD_MULTIPLIER,
+  ZONE_EXTERIOR_MULTIPLIER,
+} from '../config/constants';
 
 // =============================================================================
 // State
@@ -35,6 +52,11 @@ interface PixelState {
   // Mercury integration
   dataSource: 'mercury' | 'rpc' | 'cache' | null;
   allPixelsLoaded: boolean;
+  // Area selection
+  selectionMode: SelectionMode;
+  selectedArea: AreaSelection | null;
+  areaPrice: AreaPrice | null;
+  loadingAreaPrice: boolean;
 }
 
 // =============================================================================
@@ -56,7 +78,14 @@ type PixelAction =
   | { type: 'UPDATE_PIXEL'; pixel: Pixel }
   | { type: 'REMOVE_PIXEL'; x: number; y: number }
   | { type: 'CLEAR_CACHE' }
-  | { type: 'CLEAR_ERROR' };
+  | { type: 'CLEAR_ERROR' }
+  // Area selection actions
+  | { type: 'SET_SELECTION_MODE'; mode: SelectionMode }
+  | { type: 'SELECT_AREA'; area: AreaSelection }
+  | { type: 'DESELECT_AREA' }
+  | { type: 'LOAD_AREA_PRICE_START' }
+  | { type: 'LOAD_AREA_PRICE_SUCCESS'; price: AreaPrice }
+  | { type: 'LOAD_AREA_PRICE_ERROR'; error: string };
 
 // =============================================================================
 // Reducer
@@ -74,6 +103,11 @@ const initialState: PixelState = {
   error: null,
   dataSource: null,
   allPixelsLoaded: false,
+  // Area selection
+  selectionMode: 'single',
+  selectedArea: null,
+  areaPrice: null,
+  loadingAreaPrice: false,
 };
 
 function pixelReducer(state: PixelState, action: PixelAction): PixelState {
@@ -174,6 +208,44 @@ function pixelReducer(state: PixelState, action: PixelAction): PixelState {
     case 'CLEAR_ERROR':
       return { ...state, error: null };
 
+    // Area selection cases
+    case 'SET_SELECTION_MODE':
+      return {
+        ...state,
+        selectionMode: action.mode,
+        // Clear area when switching to single mode
+        selectedArea: action.mode === 'single' ? null : state.selectedArea,
+        areaPrice: action.mode === 'single' ? null : state.areaPrice,
+      };
+
+    case 'SELECT_AREA':
+      return {
+        ...state,
+        selectedArea: action.area,
+        // Clear single pixel selection when selecting area
+        selectedPixel: null,
+        selectedPixelData: null,
+        selectedPixelPrice: null,
+        loadingAreaPrice: true,
+      };
+
+    case 'DESELECT_AREA':
+      return {
+        ...state,
+        selectedArea: null,
+        areaPrice: null,
+        loadingAreaPrice: false,
+      };
+
+    case 'LOAD_AREA_PRICE_START':
+      return { ...state, loadingAreaPrice: true };
+
+    case 'LOAD_AREA_PRICE_SUCCESS':
+      return { ...state, loadingAreaPrice: false, areaPrice: action.price };
+
+    case 'LOAD_AREA_PRICE_ERROR':
+      return { ...state, loadingAreaPrice: false, error: action.error };
+
     default:
       return state;
   }
@@ -197,6 +269,12 @@ interface PixelContextValue {
   getPixelFromCache: (x: number, y: number) => Pixel | undefined;
   clearCache: () => void;
   clearError: () => void;
+  // Area selection
+  setSelectionMode: (mode: SelectionMode) => void;
+  selectArea: (startX: number, startY: number, endX: number, endY: number) => Promise<void>;
+  deselectArea: () => void;
+  normalizeArea: (area: AreaSelection) => NormalizedArea;
+  calculateAreaPrice: (area: AreaSelection) => AreaPrice;
 }
 
 const PixelContext = createContext<PixelContextValue | null>(null);
@@ -452,6 +530,162 @@ export function PixelProvider({ children }: PixelProviderProps) {
     dispatch({ type: 'CLEAR_ERROR' });
   }, []);
 
+  // =============================================================================
+  // Area Selection Functions
+  // =============================================================================
+
+  // Helper to get pixel zone based on position
+  const getPixelZone = useCallback(
+    (x: number, y: number): PriceZone => {
+      if (!state.gridConfig) return 'exterior';
+
+      const centerX = state.gridConfig.width / 2;
+      const centerY = state.gridConfig.height / 2;
+
+      const dx = Math.abs(x - centerX) / centerX;
+      const dy = Math.abs(y - centerY) / centerY;
+      const distance = Math.max(dx, dy);
+
+      if (distance <= ZONE_PREMIUM_THRESHOLD) return 'premium';
+      if (distance <= ZONE_STANDARD_THRESHOLD) return 'standard';
+      return 'exterior';
+    },
+    [state.gridConfig]
+  );
+
+  // Helper to get zone multiplier
+  const getZoneMultiplier = useCallback((zone: PriceZone): number => {
+    switch (zone) {
+      case 'premium':
+        return ZONE_PREMIUM_MULTIPLIER;
+      case 'standard':
+        return ZONE_STANDARD_MULTIPLIER;
+      case 'exterior':
+        return ZONE_EXTERIOR_MULTIPLIER;
+    }
+  }, []);
+
+  // Set selection mode
+  const setSelectionMode = useCallback((mode: SelectionMode) => {
+    dispatch({ type: 'SET_SELECTION_MODE', mode });
+  }, []);
+
+  // Normalize area bounds (ensure start <= end)
+  const normalizeArea = useCallback((area: AreaSelection): NormalizedArea => {
+    const minX = Math.min(area.startX, area.endX);
+    const minY = Math.min(area.startY, area.endY);
+    const maxX = Math.max(area.startX, area.endX);
+    const maxY = Math.max(area.startY, area.endY);
+    const width = maxX - minX + 1;
+    const height = maxY - minY + 1;
+
+    return {
+      minX,
+      minY,
+      maxX,
+      maxY,
+      width,
+      height,
+      pixelCount: width * height,
+    };
+  }, []);
+
+  // Calculate area price with zone breakdown
+  const calculateAreaPrice = useCallback(
+    (area: AreaSelection): AreaPrice => {
+      if (!state.gridConfig) {
+        return {
+          totalPriceXLM: 0,
+          totalPriceStroops: BigInt(0),
+          pixelCount: 0,
+          availableCount: 0,
+          ownedCount: 0,
+          priceBreakdown: [],
+        };
+      }
+
+      const normalized = normalizeArea(area);
+      const basePrice = state.gridConfig.basePriceXLM;
+
+      const zoneCount: Record<PriceZone, { count: number; available: number }> = {
+        premium: { count: 0, available: 0 },
+        standard: { count: 0, available: 0 },
+        exterior: { count: 0, available: 0 },
+      };
+
+      let ownedCount = 0;
+
+      // Count pixels by zone and availability
+      for (let x = normalized.minX; x <= normalized.maxX; x++) {
+        for (let y = normalized.minY; y <= normalized.maxY; y++) {
+          const zone = getPixelZone(x, y);
+          zoneCount[zone].count++;
+
+          const existingPixel = state.pixels.get(`${x},${y}`);
+          if (existingPixel?.owner) {
+            ownedCount++;
+          } else {
+            zoneCount[zone].available++;
+          }
+        }
+      }
+
+      // Calculate price breakdown
+      const priceBreakdown: AreaPrice['priceBreakdown'] = [];
+      let totalPriceXLM = 0;
+
+      for (const zone of ['premium', 'standard', 'exterior'] as PriceZone[]) {
+        const { available } = zoneCount[zone];
+        if (available > 0) {
+          const multiplier = getZoneMultiplier(zone);
+          const zonePrice = available * basePrice * multiplier;
+          totalPriceXLM += zonePrice;
+          priceBreakdown.push({
+            zone,
+            count: available,
+            priceXLM: zonePrice,
+          });
+        }
+      }
+
+      const availableCount = normalized.pixelCount - ownedCount;
+
+      return {
+        totalPriceXLM,
+        totalPriceStroops: BigInt(Math.floor(totalPriceXLM * 10_000_000)),
+        pixelCount: normalized.pixelCount,
+        availableCount,
+        ownedCount,
+        priceBreakdown,
+      };
+    },
+    [state.gridConfig, state.pixels, normalizeArea, getPixelZone, getZoneMultiplier]
+  );
+
+  // Select an area
+  const selectArea = useCallback(
+    async (startX: number, startY: number, endX: number, endY: number) => {
+      const area: AreaSelection = { startX, startY, endX, endY };
+      dispatch({ type: 'SELECT_AREA', area });
+
+      try {
+        const price = calculateAreaPrice(area);
+        dispatch({ type: 'LOAD_AREA_PRICE_SUCCESS', price });
+      } catch (error) {
+        dispatch({
+          type: 'LOAD_AREA_PRICE_ERROR',
+          error: error instanceof Error ? error.message : 'Failed to calculate area price',
+        });
+      }
+    },
+    [calculateAreaPrice]
+  );
+
+  // Deselect area
+  const deselectArea = useCallback(() => {
+    dispatch({ type: 'DESELECT_AREA' });
+  }, []);
+
   const value: PixelContextValue = {
     state,
     loadGridConfig,
@@ -466,6 +700,12 @@ export function PixelProvider({ children }: PixelProviderProps) {
     getPixelFromCache,
     clearCache,
     clearError,
+    // Area selection
+    setSelectionMode,
+    selectArea,
+    deselectArea,
+    normalizeArea,
+    calculateAreaPrice,
   };
 
   return <PixelContext.Provider value={value}>{children}</PixelContext.Provider>;

@@ -161,6 +161,7 @@ export type TransactionType =
   | 'buy_area'
   | 'set_color'
   | 'set_image'
+  | 'set_area_image'
   | 'merge_pixels'
   | 'list_for_rent'
   | 'unlist'
@@ -227,4 +228,44 @@ export interface CanvasState {
 export interface SelectedPixel {
   x: number;
   y: number;
+}
+
+// =============================================================================
+// Area Selection Types
+// =============================================================================
+
+/** Selection mode for canvas interaction */
+export type SelectionMode = 'single' | 'area';
+
+/** Area selection bounds (rectangular) */
+export interface AreaSelection {
+  startX: number;
+  startY: number;
+  endX: number;
+  endY: number;
+}
+
+/** Normalized area bounds (start always <= end) */
+export interface NormalizedArea {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  width: number;
+  height: number;
+  pixelCount: number;
+}
+
+/** Area price calculation result */
+export interface AreaPrice {
+  totalPriceXLM: number;
+  totalPriceStroops: bigint;
+  pixelCount: number;
+  availableCount: number;
+  ownedCount: number;
+  priceBreakdown: {
+    zone: PriceZone;
+    count: number;
+    priceXLM: number;
+  }[];
 }

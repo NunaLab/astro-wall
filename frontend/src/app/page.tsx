@@ -8,6 +8,7 @@ import { Header } from '@/shared/components/layout/Header';
 import { Footer } from '@/shared/components/layout/Footer';
 import { PixelCanvas } from '@/features/canvas/components/PixelCanvas';
 import { PixelModal } from '@/features/pixel/components/PixelModal';
+import { AreaPurchaseModal } from '@/features/pixel/components/AreaPurchaseModal';
 import { TransactionToast } from '@/features/transactions/components/TransactionToast';
 import { usePixels } from '@/core/providers/PixelProvider';
 import { Spinner } from '@/shared/components/ui/Spinner';
@@ -61,8 +62,11 @@ export default function Home() {
       {/* Footer */}
       <Footer />
 
-      {/* Modal for pixel interaction */}
+      {/* Modal for single pixel interaction */}
       <PixelModal />
+
+      {/* Modal for area purchase */}
+      <AreaPurchaseModal />
 
       {/* Transaction status toast */}
       <TransactionToast />
