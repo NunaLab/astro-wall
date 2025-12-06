@@ -2,16 +2,31 @@
 
 // =============================================================================
 // Home Page - Main Canvas View
+// Optimized with lazy loading for non-critical components
 // =============================================================================
 
+import dynamic from 'next/dynamic';
 import { Header } from '@/shared/components/layout/Header';
 import { Footer } from '@/shared/components/layout/Footer';
 import { PixelCanvas } from '@/features/canvas/components/PixelCanvas';
-import { PixelModal } from '@/features/pixel/components/PixelModal';
-import { AreaPurchaseModal } from '@/features/pixel/components/AreaPurchaseModal';
-import { TransactionToast } from '@/features/transactions/components/TransactionToast';
 import { usePixels } from '@/core/providers/PixelProvider';
 import { Spinner } from '@/shared/components/ui/Spinner';
+
+// Lazy load modals - they're not needed on initial render
+const PixelModal = dynamic(
+  () => import('@/features/pixel/components/PixelModal').then(mod => mod.PixelModal),
+  { ssr: false }
+);
+
+const AreaPurchaseModal = dynamic(
+  () => import('@/features/pixel/components/AreaPurchaseModal').then(mod => mod.AreaPurchaseModal),
+  { ssr: false }
+);
+
+const TransactionToast = dynamic(
+  () => import('@/features/transactions/components/TransactionToast').then(mod => mod.TransactionToast),
+  { ssr: false }
+);
 
 export default function Home() {
   const { state: pixelState } = usePixels();

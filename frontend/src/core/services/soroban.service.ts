@@ -115,9 +115,7 @@ class SorobanServiceClass {
     sourceAccount?: string,
     options: { skipCache?: boolean } = {}
   ): Promise<SimulationResult<T>> {
-    console.log(`[Soroban] simulateCall: ${method} on contract ${contractId.slice(0, 8)}...`);
     const cacheKey = this.getCacheKey(contractId, method, args);
-    console.log(`[Soroban] Cache key: ${cacheKey.slice(0, 50)}...`);
 
     // Check cache first (unless skipCache is true)
     if (!options.skipCache) {
@@ -156,10 +154,8 @@ class SorobanServiceClass {
     sourceAccount: string | undefined,
     cacheKey: string
   ): Promise<SimulationResult<T>> {
-    console.log(`[Soroban] _doSimulateCall starting for ${method}...`);
     try {
       const contract = this.getContract(contractId);
-      console.log(`[Soroban] Contract instance created`);
 
       // Use a dummy source for simulations if not provided
       const source = sourceAccount || 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
@@ -175,12 +171,9 @@ class SorobanServiceClass {
         .setTimeout(TX_TIMEOUT_SECONDS)
         .build();
 
-      console.log(`[Soroban] Sending simulation request...`);
       const simulation = await this.rpcServer.simulateTransaction(tx);
-      console.log(`[Soroban] Simulation response received`);
 
       if (rpc.Api.isSimulationError(simulation)) {
-        console.error(`[Soroban] Simulation error:`, simulation.error);
         return {
           success: false,
           error: simulation.error,

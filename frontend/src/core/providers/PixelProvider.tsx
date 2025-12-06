@@ -290,24 +290,19 @@ interface PixelProviderProps {
 export function PixelProvider({ children }: PixelProviderProps) {
   const [state, dispatch] = useReducer(pixelReducer, initialState);
 
-  // Load grid configuration
+  // Load grid configuration - FAST (uses fallback immediately)
   const loadGridConfig = useCallback(async () => {
-    console.log('[PixelProvider] Starting to load grid config...');
     dispatch({ type: 'LOAD_CONFIG_START' });
 
     try {
       const config = await pixelService.getGridConfig(true);
-      console.log('[PixelProvider] Grid config result:', config);
 
       if (config) {
         dispatch({ type: 'LOAD_CONFIG_SUCCESS', config });
-        console.log('[PixelProvider] Grid config loaded successfully:', config.width, 'x', config.height);
       } else {
-        console.error('[PixelProvider] Grid config is null');
         dispatch({ type: 'LOAD_CONFIG_ERROR', error: 'Failed to load grid configuration' });
       }
     } catch (error) {
-      console.error('[PixelProvider] Error loading grid config:', error);
       dispatch({
         type: 'LOAD_CONFIG_ERROR',
         error: error instanceof Error ? error.message : 'Unknown error loading config',
@@ -320,46 +315,19 @@ export function PixelProvider({ children }: PixelProviderProps) {
     loadGridConfig();
   }, [loadGridConfig]);
 
-  // Load all pixels using batch service with IndexedDB cache (FREE & Scalable)
+  // Load all pixels - MANUAL ONLY (called via Sync button)
+  // This is NOT called automatically to avoid blocking the UI
   const loadAllPixels = useCallback(async () => {
-    // Skip if already loaded
-    if (state.allPixelsLoaded && state.pixels.size > 0) {
-      console.log('[PixelProvider] All pixels already loaded, skipping...');
-      return;
-    }
-
-    if (!state.gridConfig) {
-      console.log('[PixelProvider] No grid config yet, skipping...');
-      return;
-    }
+    if (state.allPixelsLoaded && state.pixels.size > 0) return;
+    if (!state.gridConfig) return;
 
     dispatch({ type: 'LOAD_PIXELS_START' });
 
     try {
       const { width, height } = state.gridConfig;
-      console.log(`[PixelProvider] Loading pixels for ${width}x${height} grid...`);
 
-      // First, load from IndexedDB cache (instant)
-      const cachedPixels = await pixelBatchService.getCachedPixels();
-      if (cachedPixels.size > 0) {
-        console.log(`[PixelProvider] Loaded ${cachedPixels.size} pixels from cache`);
-        dispatch({
-          type: 'LOAD_PIXELS_SUCCESS',
-          pixels: cachedPixels,
-          source: 'cache',
-          allLoaded: false, // Still need to refresh
-        });
-      }
-
-      // Then fetch fresh data in background (with progress)
-      const freshPixels = await pixelBatchService.loadAllPixels(
-        width,
-        height,
-        (loaded, total) => {
-          // Could dispatch progress updates here if needed
-          console.log(`[PixelProvider] Progress: ${loaded}/${total}`);
-        }
-      );
+      // Load from Redis API (fast, ~100ms)
+      const freshPixels = await pixelBatchService.loadAllPixels(width, height);
 
       dispatch({
         type: 'LOAD_PIXELS_SUCCESS',
@@ -367,10 +335,7 @@ export function PixelProvider({ children }: PixelProviderProps) {
         source: 'rpc',
         allLoaded: true,
       });
-
-      console.log(`[PixelProvider] Loaded ${freshPixels.size} total pixels`);
     } catch (error) {
-      console.error('[PixelProvider] Error loading pixels:', error);
       dispatch({
         type: 'LOAD_PIXELS_ERROR',
         error: error instanceof Error ? error.message : 'Failed to load pixels',

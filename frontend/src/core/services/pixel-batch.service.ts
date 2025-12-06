@@ -56,9 +56,6 @@ class PixelBatchServiceClass {
     _gridHeight: number,
     _onProgress?: (loaded: number, total: number) => void
   ): Promise<Map<string, Pixel>> {
-    console.log('[PixelBatch] Loading all pixels from Redis API...');
-    const startTime = performance.now();
-
     try {
       const response = await fetch('/api/pixels');
 
@@ -83,13 +80,9 @@ class PixelBatchServiceClass {
       }
 
       this.allPixelsLoaded = true;
-      const elapsed = performance.now() - startTime;
-      console.log(`[PixelBatch] Loaded ${pixels.size} pixels from Redis in ${Math.round(elapsed)}ms`);
-
       _onProgress?.(pixels.size, pixels.size);
       return pixels;
-    } catch (error) {
-      console.error('[PixelBatch] Error loading from Redis:', error);
+    } catch {
       // Return cached data if available
       return new Map(this.memoryCache);
     }
