@@ -23,7 +23,7 @@ import { env } from '@/core/config/env';
 import type { Pixel } from '@/core/contracts/types';
 
 export function PixelModal() {
-  const { state: pixelState, deselectPixel, updatePixel, refreshSelectedPixel, syncPixelAfterTransaction } = usePixels();
+  const { state: pixelState, deselectPixel, updatePixel, syncPixelAfterTransaction, refreshSelectedPixel } = usePixels();
   const { state: walletState, connect, formatAddress: formatWalletAddress, isCorrectNetwork } = useWallet();
   const { startTransaction, updateStatus, completeTransaction } = useTransactions();
 
@@ -76,6 +76,18 @@ export function PixelModal() {
       { x: selectedPixel.x, y: selectedPixel.y }
     );
 
+    // Create optimistic pixel for instant UI feedback
+    const optimisticPixel: Pixel = {
+      x: selectedPixel.x,
+      y: selectedPixel.y,
+      color: 0xffffff,
+      owner: walletState.address,
+      lastModified: new Date(),
+      isMerged: false,
+      imageHash: null,
+      linkUrl: null,
+    };
+
     try {
       updateStatus(txId, 'signing');
 
@@ -88,34 +100,34 @@ export function PixelModal() {
       completeTransaction(txId, result);
 
       if (result.success) {
-        // Sync pixel from blockchain to Redis and update local state
-        // This ensures the pixel is properly persisted and shown
-        const syncedPixel = await syncPixelAfterTransaction(selectedPixel.x, selectedPixel.y);
+        // Update local state IMMEDIATELY with optimistic pixel
+        // This ensures UI shows ownership right away
+        updatePixel(optimisticPixel);
 
-        if (!syncedPixel) {
-          // Fallback: update local state with expected values
-          const newPixel: Pixel = {
-            x: selectedPixel.x,
-            y: selectedPixel.y,
-            color: 0xffffff,
-            owner: walletState.address,
-            lastModified: new Date(),
-            isMerged: false,
-            imageHash: null,
-            linkUrl: null,
-          };
-          updatePixel(newPixel);
-        }
-
-        // Refresh selected pixel display
-        setTimeout(() => {
-          refreshSelectedPixel();
-        }, 500);
+        // Sync from blockchain in background (don't await to keep UI snappy)
+        // This will update with actual blockchain data once confirmed
+        syncPixelAfterTransaction(selectedPixel.x, selectedPixel.y)
+          .then((syncedPixel) => {
+            if (syncedPixel) {
+              // Update with actual blockchain data
+              updatePixel(syncedPixel);
+            }
+            // If sync fails, optimistic data remains (which is correct)
+          })
+          .catch(() => {
+            // On sync error, keep optimistic data
+          });
       }
     } catch (error) {
+      // Handle user rejection vs actual errors
+      const errorMessage = error instanceof Error ? error.message : 'Transaction failed';
+      const isUserRejection = errorMessage.toLowerCase().includes('rejected') ||
+                              errorMessage.toLowerCase().includes('cancelled') ||
+                              errorMessage.toLowerCase().includes('denied');
+
       completeTransaction(txId, {
         success: false,
-        error: error instanceof Error ? error.message : 'Transaction failed',
+        error: isUserRejection ? 'Transaction cancelled by user' : errorMessage,
       });
     } finally {
       setIsProcessing(false);
@@ -127,7 +139,6 @@ export function PixelModal() {
     updateStatus,
     completeTransaction,
     updatePixel,
-    refreshSelectedPixel,
     syncPixelAfterTransaction,
   ]);
 
@@ -142,6 +153,13 @@ export function PixelModal() {
       { x: selectedPixel.x, y: selectedPixel.y, color: selectedColor }
     );
 
+    // Create optimistic update for instant feedback
+    const optimisticPixel: Pixel = {
+      ...selectedPixelData,
+      color: selectedColor,
+      lastModified: new Date(),
+    };
+
     try {
       updateStatus(txId, 'signing');
 
@@ -155,22 +173,29 @@ export function PixelModal() {
       completeTransaction(txId, result);
 
       if (result.success) {
-        // Sync pixel from blockchain to Redis and update local state
-        const syncedPixel = await syncPixelAfterTransaction(selectedPixel.x, selectedPixel.y);
+        // Update local state IMMEDIATELY with new color
+        updatePixel(optimisticPixel);
 
-        if (!syncedPixel) {
-          // Fallback: update local state with expected values
-          updatePixel({
-            ...selectedPixelData,
-            color: selectedColor,
-            lastModified: new Date(),
+        // Sync from blockchain in background
+        syncPixelAfterTransaction(selectedPixel.x, selectedPixel.y)
+          .then((syncedPixel) => {
+            if (syncedPixel) {
+              updatePixel(syncedPixel);
+            }
+          })
+          .catch(() => {
+            // Keep optimistic data on error
           });
-        }
       }
     } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Transaction failed';
+      const isUserRejection = errorMessage.toLowerCase().includes('rejected') ||
+                              errorMessage.toLowerCase().includes('cancelled') ||
+                              errorMessage.toLowerCase().includes('denied');
+
       completeTransaction(txId, {
         success: false,
-        error: error instanceof Error ? error.message : 'Transaction failed',
+        error: isUserRejection ? 'Transaction cancelled by user' : errorMessage,
       });
     } finally {
       setIsProcessing(false);
@@ -231,25 +256,37 @@ export function PixelModal() {
         completeTransaction(txId, uploadResult);
 
         if (uploadResult.success) {
-          // Update local pixel with new color from first pixel
-          if (result.pixels.length > 0) {
-            updatePixel({
-              ...selectedPixelData!,
+          // Update local pixel IMMEDIATELY with new color
+          if (result.pixels.length > 0 && selectedPixelData) {
+            const optimisticPixel: Pixel = {
+              ...selectedPixelData,
               color: result.pixels[0].color,
               imageHash: result.ipfsCid || null,
               lastModified: new Date(),
-            });
+            };
+            updatePixel(optimisticPixel);
           }
 
-          // Refresh from contract
-          setTimeout(() => {
-            refreshSelectedPixel();
-          }, 1000);
+          // Sync from blockchain in background
+          syncPixelAfterTransaction(selectedPixel.x, selectedPixel.y)
+            .then((syncedPixel) => {
+              if (syncedPixel) {
+                updatePixel(syncedPixel);
+              }
+            })
+            .catch(() => {
+              // Keep optimistic data on error
+            });
         }
       } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : 'Image upload failed';
+        const isUserRejection = errorMessage.toLowerCase().includes('rejected') ||
+                                errorMessage.toLowerCase().includes('cancelled') ||
+                                errorMessage.toLowerCase().includes('denied');
+
         completeTransaction(txId, {
           success: false,
-          error: error instanceof Error ? error.message : 'Image upload failed',
+          error: isUserRejection ? 'Transaction cancelled by user' : errorMessage,
         });
       } finally {
         setIsProcessing(false);
@@ -264,7 +301,7 @@ export function PixelModal() {
       updateStatus,
       completeTransaction,
       updatePixel,
-      refreshSelectedPixel,
+      syncPixelAfterTransaction,
     ]
   );
 

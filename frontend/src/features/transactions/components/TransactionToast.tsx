@@ -38,15 +38,29 @@ export function TransactionToast() {
       case 'pending':
         return 'Preparing transaction...';
       case 'signing':
-        return 'Please sign in your wallet...';
+        return 'Please sign in your wallet (check Freighter)...';
       case 'submitting':
-        return 'Submitting to network...';
+        return 'Submitting to Stellar network...';
       case 'confirming':
-        return 'Waiting for confirmation...';
+        return 'Waiting for blockchain confirmation (~5s)...';
       case 'success':
-        return 'Transaction confirmed!';
+        return 'Transaction confirmed on blockchain!';
       case 'error':
-        return activeTransaction.error || 'Transaction failed';
+        // Provide user-friendly error messages
+        const error = activeTransaction.error || 'Transaction failed';
+        if (error.includes('cancelled')) {
+          return 'You cancelled the transaction';
+        }
+        if (error.includes('insufficient') || error.includes('balance')) {
+          return 'Insufficient XLM balance for this transaction';
+        }
+        if (error.includes('timeout')) {
+          return 'Transaction timed out - please try again';
+        }
+        if (error.includes('network')) {
+          return 'Network error - please check your connection';
+        }
+        return error;
       default:
         return '';
     }
