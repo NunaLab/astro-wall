@@ -395,19 +395,21 @@ export function PixelProvider({ children }: PixelProviderProps) {
     dispatch({ type: 'LOAD_SELECTED_SUCCESS', pixel: cachedPixel, price });
 
     // Verify with blockchain in background (non-blocking)
+    // IMPORTANT: Only update if we get VALID data back, never overwrite with null
     pixelSyncService.getPixel(x, y, { forceRefresh: true })
       .then((freshPixel) => {
-        // Only update if data changed or if we had no cached data
-        if (freshPixel && (!cachedPixel || JSON.stringify(freshPixel) !== JSON.stringify(cachedPixel))) {
-          dispatch({ type: 'LOAD_SELECTED_SUCCESS', pixel: freshPixel, price });
-          dispatch({ type: 'UPDATE_PIXEL', pixel: freshPixel });
+        if (freshPixel) {
+          // Got valid fresh data - update if different from cache
+          if (!cachedPixel || JSON.stringify(freshPixel) !== JSON.stringify(cachedPixel)) {
+            dispatch({ type: 'LOAD_SELECTED_SUCCESS', pixel: freshPixel, price });
+            dispatch({ type: 'UPDATE_PIXEL', pixel: freshPixel });
+          }
         }
+        // If freshPixel is null but we have cached data, keep the cached data
+        // This prevents overwriting valid purchased pixels with null
       })
-      .catch((error) => {
-        // Don't show error if we already have cached data
-        if (!cachedPixel) {
-          console.warn('[PixelProvider] Background pixel fetch failed:', error);
-        }
+      .catch(() => {
+        // On error, keep cached data (already displayed)
       });
   }, [state.pixels]);
 
@@ -426,35 +428,35 @@ export function PixelProvider({ children }: PixelProviderProps) {
   }, []);
 
   // Refresh the currently selected pixel - fetch fresh from blockchain
+  // IMPORTANT: Preserves existing data if blockchain returns null (tx not confirmed yet)
   const refreshSelectedPixel = useCallback(async () => {
     if (!state.selectedPixel) return;
 
-    dispatch({ type: 'LOAD_SELECTED_START' });
+    const { x, y } = state.selectedPixel;
+    const existingPixel = state.selectedPixelData;
+    const price = pixelService.getPixelPrice(x, y);
 
     try {
-      // Sync from blockchain and get fresh data
-      const pixel = await pixelSyncService.syncAfterTransaction(
-        state.selectedPixel.x,
-        state.selectedPixel.y
-      );
-      const price = await pixelService.getPixelPrice(
-        state.selectedPixel.x,
-        state.selectedPixel.y
-      );
+      // Try to fetch fresh data from blockchain
+      const freshPixel = await pixelSyncService.syncAfterTransaction(x, y);
 
-      dispatch({ type: 'LOAD_SELECTED_SUCCESS', pixel, price });
-
-      // Also update local cache
-      if (pixel) {
-        dispatch({ type: 'UPDATE_PIXEL', pixel });
+      if (freshPixel) {
+        // Got fresh data - update everything
+        dispatch({ type: 'LOAD_SELECTED_SUCCESS', pixel: freshPixel, price });
+        dispatch({ type: 'UPDATE_PIXEL', pixel: freshPixel });
+      } else if (existingPixel) {
+        // Blockchain returned null but we have cached data - keep it!
+        // This happens when transaction hasn't confirmed yet
+        dispatch({ type: 'LOAD_SELECTED_SUCCESS', pixel: existingPixel, price });
       }
-    } catch (error) {
-      dispatch({
-        type: 'LOAD_SELECTED_ERROR',
-        error: error instanceof Error ? error.message : 'Failed to refresh pixel',
-      });
+      // If both are null, we just don't update (pixel truly doesn't exist)
+    } catch {
+      // On error, keep existing data if available
+      if (existingPixel) {
+        dispatch({ type: 'LOAD_SELECTED_SUCCESS', pixel: existingPixel, price });
+      }
     }
-  }, [state.selectedPixel]);
+  }, [state.selectedPixel, state.selectedPixelData]);
 
   // Sync a pixel after a transaction (buy, setColor, etc.)
   const syncPixelAfterTransaction = useCallback(async (x: number, y: number): Promise<Pixel | null> => {
