@@ -8,7 +8,7 @@ import { useState, useCallback, useEffect } from 'react';
 import { usePixels } from '@/core/providers/PixelProvider';
 import { useWallet } from '@/core/providers/WalletProvider';
 import { useTransactions } from '@/core/providers/TransactionProvider';
-import { pixelService } from '@/core/services/pixel.service';
+import { pixelService, PixelServiceClass } from '@/core/services/pixel.service';
 import { horizonService, AccountBalance } from '@/core/services/horizon.service';
 import { Modal } from '@/shared/components/ui/Modal';
 import { Button } from '@/shared/components/ui/Button';
@@ -36,6 +36,7 @@ export function AreaPurchaseModal() {
   const [showImageUpload, setShowImageUpload] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<string | null>(null);
   const [purchaseComplete, setPurchaseComplete] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{ completed: number; total: number } | null>(null);
 
   const { selectedArea, areaPrice, loadingAreaPrice, selectionMode } = pixelState;
 
@@ -71,6 +72,7 @@ export function AreaPurchaseModal() {
     if (!isOpen) {
       setPurchaseComplete(false);
       setUploadProgress(null);
+      setBatchProgress(null);
     }
   }, [isOpen]);
 
@@ -88,11 +90,22 @@ export function AreaPurchaseModal() {
     }
   }, [deselectArea, isProcessing]);
 
+  // Check if area needs batching
+  const needsBatching = normalizedArea
+    ? normalizedArea.pixelCount > PixelServiceClass.MAX_PIXELS_PER_TX
+    : false;
+
+  const estimatedBatches = normalizedArea
+    ? Math.ceil(normalizedArea.pixelCount / PixelServiceClass.MAX_PIXELS_PER_TX)
+    : 0;
+
   // Buy area handler
   const handleBuyArea = useCallback(async () => {
     if (!selectedArea || !walletState.address || !normalizedArea) return;
 
     setIsProcessing(true);
+    setBatchProgress(null);
+
     const txId = startTransaction(
       'buy_area',
       `Buying ${normalizedArea.pixelCount} pixels (${normalizedArea.width}x${normalizedArea.height})`,
@@ -107,15 +120,23 @@ export function AreaPurchaseModal() {
     try {
       updateStatus(txId, 'signing');
 
-      const result = await pixelService.buyArea(
+      // Use batched buying to avoid Soroban budget limits
+      const result = await pixelService.buyAreaBatched(
         walletState.address,
         normalizedArea.minX,
         normalizedArea.minY,
         normalizedArea.maxX,
-        normalizedArea.maxY
+        normalizedArea.maxY,
+        (completed, total) => {
+          setBatchProgress({ completed, total });
+        }
       );
 
-      completeTransaction(txId, result);
+      completeTransaction(txId, {
+        success: result.success,
+        txHash: result.txHashes[result.txHashes.length - 1], // Last tx hash
+        error: result.error,
+      });
 
       if (result.success) {
         setPurchaseComplete(true);
@@ -142,6 +163,7 @@ export function AreaPurchaseModal() {
       });
     } finally {
       setIsProcessing(false);
+      setBatchProgress(null);
     }
   }, [
     selectedArea,
@@ -441,6 +463,38 @@ export function AreaPurchaseModal() {
               </div>
             ) : (
               <div className="space-y-3">
+                {/* Batch warning for large areas */}
+                {needsBatching && !isProcessing && (
+                  <div className="p-3 rounded-lg bg-[#3B82F6]/10 border border-[#3B82F6]/30">
+                    <p className="text-sm text-[#3B82F6] font-medium">Large Area Purchase</p>
+                    <p className="text-xs text-[#A8A8A8] mt-1">
+                      This purchase requires {estimatedBatches} transactions due to blockchain limits.
+                      You&apos;ll need to sign each transaction in Freighter.
+                    </p>
+                  </div>
+                )}
+
+                {/* Batch progress */}
+                {batchProgress && (
+                  <div className="p-3 rounded-lg bg-[#0a0a0a] border border-[#262626]">
+                    <div className="flex justify-between text-sm mb-2">
+                      <span className="text-[#888888]">Progress</span>
+                      <span className="text-[#FAFAFA]">
+                        {batchProgress.completed} / {batchProgress.total} pixels
+                      </span>
+                    </div>
+                    <div className="w-full bg-[#262626] rounded-full h-2">
+                      <div
+                        className="bg-[#22C55E] h-2 rounded-full transition-all duration-300"
+                        style={{ width: `${(batchProgress.completed / batchProgress.total) * 100}%` }}
+                      />
+                    </div>
+                    <p className="text-xs text-[#888888] mt-2 text-center">
+                      Please sign each transaction in Freighter...
+                    </p>
+                  </div>
+                )}
+
                 <Button
                   onClick={handleBuyArea}
                   variant="primary"
@@ -451,7 +505,9 @@ export function AreaPurchaseModal() {
                   {loadingBalance
                     ? 'Checking balance...'
                     : isProcessing
-                      ? 'Processing...'
+                      ? batchProgress
+                        ? `Buying... (${Math.round((batchProgress.completed / batchProgress.total) * 100)}%)`
+                        : 'Processing...'
                       : `Buy ${areaPrice?.availableCount ?? 0} Pixels for ${formatXLM(areaPrice?.totalPriceXLM ?? 0)}`}
                 </Button>
 
@@ -460,7 +516,7 @@ export function AreaPurchaseModal() {
                 </Button>
 
                 <p className="text-center text-xs text-[#888888]">
-                  Transaction fee: ~0.1 XLM
+                  Transaction fee: ~{needsBatching ? `${(estimatedBatches * 0.1).toFixed(1)}` : '0.1'} XLM
                 </p>
               </div>
             )}

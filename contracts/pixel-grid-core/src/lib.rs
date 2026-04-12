@@ -246,7 +246,10 @@ impl PixelGridCore {
     }
 
     /// Compra múltiples píxeles en un área rectangular
+    /// OPTIMIZADO: Un solo loop, sin actualizaciones de chunk (lazy load)
     /// El comprador paga el precio total, 100% va al treasury en compra primaria
+    ///
+    /// LÍMITE RECOMENDADO: ~50 píxeles por transacción debido a límites de Soroban
     pub fn buy_area(env: Env, buyer: Address, start_x: u32, start_y: u32, end_x: u32, end_y: u32) {
         buyer.require_auth();
 
@@ -256,16 +259,53 @@ impl PixelGridCore {
         assert!(start_x <= end_x && start_y <= end_y, "Invalid area");
         Self::validate_coordinates(&config, end_x, end_y);
 
+        // Calcular área y validar límite
+        let width = end_x - start_x + 1;
+        let height = end_y - start_y + 1;
+        let max_area = width * height;
+
+        // Límite de seguridad para evitar exceder recursos de Soroban
+        // Con optimizaciones: ~50-70 píxeles es seguro
+        assert!(max_area <= 70, "Area too large, max 70 pixels per tx");
+
+        // Pre-calcular valores constantes para el loop
+        let timestamp = env.ledger().timestamp();
+        let default_hash = BytesN::from_array(&env, &[0u8; 32]);
+        let empty_link = symbol_short!("");
+
         let mut total_price: i128 = 0;
         let mut pixels_bought: u32 = 0;
 
-        // Primero calcular precio total
+        // UN SOLO LOOP: verificar, calcular precio y crear en una pasada
         for x in start_x..=end_x {
             for y in start_y..=end_y {
                 let pixel_key = Self::pixel_key(x, y);
+
+                // Solo procesar si no existe
                 if !env.storage().persistent().has(&pixel_key) {
+                    // Calcular precio
                     total_price += Self::calculate_price(&config, x, y);
                     pixels_bought += 1;
+
+                    // Crear píxel inmediatamente (evita segundo loop)
+                    let pixel = Pixel {
+                        color: 0xFFFFFF,
+                        owner: buyer.clone(),
+                        last_modified: timestamp,
+                        is_merged: false,
+                        image_hash: default_hash.clone(),
+                        link_url: empty_link.clone(),
+                    };
+
+                    env.storage().persistent().set(&pixel_key, &pixel);
+
+                    // TTL extendido - operación combinada para reducir overhead
+                    env.storage()
+                        .persistent()
+                        .extend_ttl(&pixel_key, 100_000, 500_000);
+
+                    // NOTA: No actualizamos chunks aquí para ahorrar recursos
+                    // Los chunks se actualizan lazy en get_chunk o buy_pixel individual
                 }
             }
         }
@@ -273,43 +313,18 @@ impl PixelGridCore {
         assert!(pixels_bought > 0, "No pixels available in area");
 
         // ====================================================================
-        // PAGO REAL - Todo va al treasury en compra primaria
+        // PAGO ÚNICO - Todo va al treasury en compra primaria
         // ====================================================================
         let token_client = token::Client::new(&env, &config.native_token);
         token_client.transfer(&buyer, &config.treasury, &total_price);
 
-        // Calcular fee para estadísticas (3%)
+        // Actualizar estadísticas (una sola escritura de config)
         let protocol_fee = (total_price * PROTOCOL_FEE_BPS) / BPS_DIVISOR;
         config.total_fees_collected += protocol_fee;
         config.total_sales_volume += total_price;
-
-        // Ahora crear los píxeles
-        for x in start_x..=end_x {
-            for y in start_y..=end_y {
-                let pixel_key = Self::pixel_key(x, y);
-
-                if !env.storage().persistent().has(&pixel_key) {
-                    let pixel = Pixel {
-                        color: 0xFFFFFF,
-                        owner: buyer.clone(),
-                        last_modified: env.ledger().timestamp(),
-                        is_merged: false,
-                        image_hash: BytesN::from_array(&env, &[0u8; 32]),
-                        link_url: symbol_short!(""),
-                    };
-
-                    env.storage().persistent().set(&pixel_key, &pixel);
-                    env.storage()
-                        .persistent()
-                        .extend_ttl(&pixel_key, 100_000, 500_000);
-
-                    Self::update_chunk_ownership(&env, x, y, &buyer);
-                }
-            }
-        }
-
         env.storage().instance().set(&CONFIG_KEY, &config);
 
+        // Un solo evento compuesto
         env.events().publish(
             (symbol_short!("buy_area"),),
             (
@@ -320,11 +335,9 @@ impl PixelGridCore {
                 end_y,
                 pixels_bought,
                 total_price,
+                protocol_fee,
             ),
         );
-
-        env.events()
-            .publish((symbol_short!("fee"),), (buyer, protocol_fee));
     }
 
     // ========================================================================

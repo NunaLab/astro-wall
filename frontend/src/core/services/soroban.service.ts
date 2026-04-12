@@ -255,10 +255,11 @@ class SorobanServiceClass {
       );
 
       if (rpc.Api.isSimulationError(simulation)) {
-        return {
-          success: false,
-          error: simulation.error,
-        };
+        // simulation.error can be string or object - ensure we have a readable string
+        const errorMessage = typeof simulation.error === 'string'
+          ? simulation.error
+          : JSON.stringify(simulation.error);
+        return { success: false, error: errorMessage };
       }
 
       if (rpc.Api.isSimulationSuccess(simulation)) {
@@ -329,7 +330,11 @@ class SorobanServiceClass {
       );
 
       if (rpc.Api.isSimulationError(simulation)) {
-        return { success: false, error: simulation.error };
+        // simulation.error can be string or object - ensure we have a readable string
+        const errorMessage = typeof simulation.error === 'string'
+          ? simulation.error
+          : JSON.stringify(simulation.error);
+        return { success: false, error: errorMessage };
       }
 
       // Prepare transaction with footprint
@@ -359,10 +364,40 @@ class SorobanServiceClass {
       );
 
       if (sendResponse.status === 'ERROR') {
-        return {
-          success: false,
-          error: sendResponse.errorResult?.toString() || 'Transaction submission failed',
-        };
+        // Try to extract meaningful error from the response
+        let errorMessage = 'Transaction submission failed';
+        if (sendResponse.errorResult) {
+          try {
+            // Try to get the result code from XDR
+            const resultXdr = sendResponse.errorResult;
+            // Common error codes
+            const resultCode = resultXdr.result().switch().value;
+            switch (resultCode) {
+              case -1: errorMessage = 'Transaction failed: Fee too low'; break;
+              case -2: errorMessage = 'Transaction failed: Source account not found'; break;
+              case -3: errorMessage = 'Transaction failed: Bad sequence number'; break;
+              case -4: errorMessage = 'Transaction failed: Malformed operation'; break;
+              case -5: errorMessage = 'Transaction failed: Insufficient balance'; break;
+              case -6: errorMessage = 'Transaction failed: Account not found'; break;
+              case -7: errorMessage = 'Transaction failed: Insufficient fee'; break;
+              case -8: errorMessage = 'Transaction failed: Bad auth extra'; break;
+              case -9: errorMessage = 'Transaction failed: Internal error'; break;
+              case -10: errorMessage = 'Transaction failed: Not supported'; break;
+              case -11: errorMessage = 'Transaction failed: Fee bump inner failed'; break;
+              case -12: errorMessage = 'Transaction failed: Bad sponsorship'; break;
+              case -13: errorMessage = 'Transaction failed: Bad min seq age'; break;
+              case -14: errorMessage = 'Transaction failed: Bad min seq ledger gap'; break;
+              case -15: errorMessage = 'Transaction failed: Bad min seq num'; break;
+              case -16: errorMessage = 'Transaction failed: Malformed transaction'; break;
+              case -17: errorMessage = 'Transaction failed: Soroban resource limits exceeded'; break;
+              default: errorMessage = `Transaction failed with code ${resultCode}`;
+            }
+          } catch {
+            // If we can't parse the XDR, just show a generic message
+            errorMessage = 'Transaction rejected by network';
+          }
+        }
+        return { success: false, error: errorMessage };
       }
 
       // Wait for confirmation

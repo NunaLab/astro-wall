@@ -326,7 +326,8 @@ class PixelServiceClass {
   }
 
   /**
-   * Buy an area of pixels
+   * Buy an area of pixels (single transaction)
+   * WARNING: Large areas may exceed Soroban budget limits
    */
   async buyArea(
     buyerAddress: string,
@@ -347,6 +348,94 @@ class PixelServiceClass {
       ],
       buyerAddress
     );
+  }
+
+  /**
+   * Maximum pixels per transaction to avoid Soroban budget limits
+   * OPTIMIZED CONTRACT: Single loop + no chunk updates = ~70 pixels is safe
+   * Contract enforces this limit with assert
+   */
+  static readonly MAX_PIXELS_PER_TX = 70;
+
+  /**
+   * Buy an area of pixels in batches (for large areas)
+   * Splits the area into smaller chunks to avoid Soroban budget limits
+   * Returns after ALL batches complete (or first failure)
+   */
+  async buyAreaBatched(
+    buyerAddress: string,
+    startX: number,
+    startY: number,
+    endX: number,
+    endY: number,
+    onProgress?: (completed: number, total: number, currentBatch: { startX: number; startY: number; endX: number; endY: number }) => void
+  ): Promise<{ success: boolean; completedPixels: number; totalPixels: number; error?: string; txHashes: string[] }> {
+    const width = endX - startX + 1;
+    const height = endY - startY + 1;
+    const totalPixels = width * height;
+    const txHashes: string[] = [];
+
+    // If small enough, do single transaction
+    if (totalPixels <= PixelServiceClass.MAX_PIXELS_PER_TX) {
+      const result = await this.buyArea(buyerAddress, startX, startY, endX, endY);
+      return {
+        success: result.success,
+        completedPixels: result.success ? totalPixels : 0,
+        totalPixels,
+        error: result.error,
+        txHashes: result.txHash ? [result.txHash] : [],
+      };
+    }
+
+    // Calculate batch dimensions - optimized contract supports ~70 pixels
+    // Use 7x10 batches (70 pixels) for efficiency
+    const batchWidth = Math.min(width, 7);
+    const batchHeight = Math.min(height, 10);
+
+    let completedPixels = 0;
+    let batchNum = 0;
+
+    // Process batches row by row
+    for (let batchStartY = startY; batchStartY <= endY; batchStartY += batchHeight) {
+      const batchEndY = Math.min(batchStartY + batchHeight - 1, endY);
+
+      for (let batchStartX = startX; batchStartX <= endX; batchStartX += batchWidth) {
+        const batchEndX = Math.min(batchStartX + batchWidth - 1, endX);
+        const batchPixels = (batchEndX - batchStartX + 1) * (batchEndY - batchStartY + 1);
+
+        batchNum++;
+        onProgress?.(completedPixels, totalPixels, {
+          startX: batchStartX,
+          startY: batchStartY,
+          endX: batchEndX,
+          endY: batchEndY,
+        });
+
+        const result = await this.buyArea(buyerAddress, batchStartX, batchStartY, batchEndX, batchEndY);
+
+        if (!result.success) {
+          return {
+            success: false,
+            completedPixels,
+            totalPixels,
+            error: `Batch ${batchNum} failed: ${result.error}`,
+            txHashes,
+          };
+        }
+
+        if (result.txHash) {
+          txHashes.push(result.txHash);
+        }
+        completedPixels += batchPixels;
+      }
+    }
+
+    return {
+      success: true,
+      completedPixels,
+      totalPixels,
+      txHashes,
+    };
   }
 
   /**

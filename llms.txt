@@ -1,0 +1,3 @@
+# astro-wall - LLM Index
+## Documentation
+- Local architecture rules are defined in CLAUDE.md
